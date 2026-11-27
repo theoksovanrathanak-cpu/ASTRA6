@@ -554,6 +554,7 @@ function App() {
       </nav>
 
       <Menu open={menu} onClose={() => setMenu(false)} me={me} refreshOwner={refreshOwner}
+        price={lastPx}
         sym={q.sym} onSym={(v) => set('sym', v)} />
       <Settings open={settings} onClose={() => setSettings(false)} prefs={prefs} set={setPrefs}
         quality={data?.quality} feed={f} link={link} onReconnect={reconnect} />

@@ -467,3 +467,191 @@ export function InstallCard() {
     </div>
   );
 }
+
+/* ---------- publish a signal, with its entry, to the phones ---------- */
+
+/* The owner writes the trade; nothing here invents one. The entry starts on the live price
+   the chart is showing and becomes the owner's the moment they type, and every number leaves
+   in the card exactly as typed, so the lock screen and the signal list cannot disagree. The
+   server is the authority on geometry (a buy stop below its entry, a sell stop above it) and
+   its refusal is shown word for word. When no phone is subscribed the card says that plainly
+   instead of claiming it rang. */
+
+const num = (v) => {
+  if (v === '' || v == null) return null;
+  const n = Number(String(v).replace(/[,\s]/g, ''));
+  return Number.isFinite(n) ? n : null;
+};
+const money = (v) => (v == null || !Number.isFinite(Number(v)) ? '—'
+  : Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const hhmm = (t) => {
+  if (!t) return '';
+  try { return new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+  catch (e) { return ''; }
+};
+
+function geometry(side, entry, sl, tps) {
+  if (entry == null || entry <= 0) return 'Type the entry price.';
+  if (sl == null) return 'A signal needs its stop.';
+  const up = side === 'BUY';
+  if (up && !(sl < entry)) return 'A BUY stop sits below the entry.';
+  if (!up && !(sl > entry)) return 'A SELL stop sits above the entry.';
+  for (let i = 0; i < tps.length; i++) {
+    const v = tps[i];
+    if (v == null) continue;
+    if (up && !(v > entry)) return 'TP' + (i + 1) + ' must sit above a BUY entry.';
+    if (!up && !(v < entry)) return 'TP' + (i + 1) + ' must sit below a SELL entry.';
+  }
+  return '';
+}
+
+function SignalLine({ r }) {
+  if (!r) return null;
+  const up = r.side === 'BUY';
+  return (
+    <span className="mrow sigline">
+      <b className={'mtag ' + (up ? 'buy' : 'sell')}>{r.side || '—'}</b>
+      <span className="mx">entry <b>{money(r.entry)}</b>
+        {r.sl != null ? ' · SL ' + money(r.sl) : ''}
+        {['tp1', 'tp2', 'tp3'].filter((k) => r[k] != null).map((k, i) => ' · TP' + (i + 1) + ' ' + money(r[k])).join('')}
+      </span>
+      <span className="msig-when">{hhmm(r.at)}{r.status && r.status !== 'open' ? ' · ' + r.status : ''}</span>
+    </span>
+  );
+}
+
+export function SignalCard({ sym, price, owner }) {
+  const [side, setSide] = useState('BUY');
+  const [entry, setEntry] = useState('');
+  const [sl, setSl] = useState('');
+  const [tps, setTps] = useState(['', '', '']);
+  const [note, setNote] = useState('');
+  const [msg, setMsg] = useState('');
+  const [bad, setBad] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [last, setLast] = useState(null);
+  const [push, setPush] = useState(null);      // {ready, subscribers}
+  const mine = useRef(false);                  // the owner typed an entry of their own
+
+  // the entry follows the live price until it is overwritten by hand
+  useEffect(() => {
+    if (mine.current) return;
+    if (price == null || !Number.isFinite(Number(price))) return;
+    setEntry(Number(price).toFixed(2));
+  }, [price]);
+
+  const load = useCallback(async () => {
+    try {
+      const d = await (await fetch('/api/signals', { cache: 'no-store' })).json();
+      const rows = (d && d.signals) || [];
+      // a list that has caught up with the publish confirms it; an empty one arriving late
+      // must not wipe the signal the owner just saw leave
+      if (rows[0]) setLast(rows[0]);
+    } catch (e) { /* the list is a courtesy; sending still works */ }
+    try {
+      setPush(await (await fetch('/api/push/status', { cache: 'no-store' })).json());
+    } catch (e) { setPush({ ready: false }); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  if (!owner) {
+    return (
+      <div className="msec">
+        <div className="mlabel">Signals</div>
+        {last ? <SignalLine r={last} /> : <div className="mnote">No signal has been published yet.</div>}
+        <div className="mnote">Signals are published by the desk owner. A published signal is
+          pushed to the phones that turned alerts on.</div>
+      </div>
+    );
+  }
+
+  const ready = !!(push && push.ready);
+  const subs = push && (push.subscribers != null ? push.subscribers : push.count);
+  const problem = geometry(side, num(entry), num(sl), tps.map(num));
+
+  const send = async () => {
+    const e = num(entry); const s = num(sl); const t = tps.map(num);
+    const g = geometry(side, e, s, t);
+    if (g) { setMsg(g); setBad(true); return; }
+    setBusy(true); setMsg(''); setBad(false);
+    try {
+      const r = await fetch('/api/signals', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ side, entry: e, sl: s, tp1: t[0], tp2: t[1], tp3: t[2], note: note.trim() }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        const why = (d && d.detail && (d.detail.error || d.detail)) || d.error || ('http ' + r.status);
+        setMsg(String(typeof why === 'string' ? why : 'the server refused it').replace(/_/g, ' '));
+        setBad(true);
+      } else {
+        const sent = Number(d.pushed || 0);
+        const devices = Number(d.devices || 0);
+        if (sent > 0) setMsg('Published. Card sent to ' + sent + (sent === 1 ? ' phone' : ' phones') + '.');
+        else if (devices === 0) setMsg('Published. No phone is subscribed yet, so nothing rang — turn notifications on in Alerts.');
+        else setMsg('Published, but the push service refused the card on all ' + devices + ' device(s).');
+        setBad(false);
+        if (d.signal) setLast(d.signal);
+        setSl(''); setTps(['', '', '']); setNote('');
+        load();
+      }
+    } catch (err) {
+      setMsg('Could not reach the server.');
+      setBad(true);
+    }
+    setBusy(false);
+  };
+
+  return (
+    <div className="msec">
+      <div className="msig-h">
+        <span className="mlabel">Send signal</span>
+        <span className="seg">
+          {['BUY', 'SELL'].map((v) => (
+            <button key={v} className={side === v ? 'on ' + v.toLowerCase() : ''}
+              onClick={() => { setSide(v); setMsg(''); }}>{v}</button>
+          ))}
+        </span>
+      </div>
+
+      <label className="sigf">
+        <span>Entry</span>
+        <input inputMode="decimal" value={entry} aria-label="Entry price"
+          onChange={(e) => { mine.current = true; setEntry(e.target.value); }} placeholder="0.00" />
+        <em>{sym}</em>
+      </label>
+      <label className="sigf">
+        <span>Stop</span>
+        <input inputMode="decimal" value={sl} aria-label="Stop loss"
+          onChange={(e) => setSl(e.target.value)} placeholder={side === 'BUY' ? 'below the entry' : 'above the entry'} />
+        <em />
+      </label>
+      <div className="sig3">
+        {['TP1', 'TP2', 'TP3'].map((t, i) => (
+          <label className="sigc" key={t}>
+            <span>{t}</span>
+            <input inputMode="decimal" value={tps[i]} aria-label={t} placeholder="—"
+              onChange={(e) => { const n = tps.slice(); n[i] = e.target.value; setTps(n); }} />
+          </label>
+        ))}
+      </div>
+      <label className="sigf">
+        <span>Note</span>
+        <input value={note} maxLength={80} aria-label="Note" placeholder="optional"
+          onChange={(e) => setNote(e.target.value)} />
+        <em />
+      </label>
+
+      <button className="mbtn2 siggo" disabled={busy || !!problem} onClick={send}>
+        {busy ? 'Sending…' : 'Publish and notify phones'}
+      </button>
+      <div className={'mnote' + (bad ? ' bad' : '')}>
+        {msg || problem || (ready
+          ? (subs ? subs + ' phone' + (subs === 1 ? '' : 's') + ' subscribed' : 'No phone subscribed yet — turn notifications on in Alerts')
+          : 'The server has no push keys configured, so nothing can ring')}
+      </div>
+      {last ? <SignalLine r={last} /> : null}
+    </div>
+  );
+}

@@ -436,5 +436,45 @@ check("history is only called durable when it sits on a mounted disk",
 check("the frame says whether the archive outlives this instance",
       M._tape_payload(60, 0.05, 44, 3.0, 3, 240)["archive"]["durable"] is False)
 
+print("publishing a signal rings the phones with its entry on the card")
+import pushweb as PW  # noqa: E402
+_sent, _subs = [], [{"endpoint": "e1", "subscription": {}}, {"endpoint": "e2", "subscription": {}}]
+_b, _s = PW.broadcast, PW.subscribers
+PW.broadcast = lambda payload, skip_awake=True: (_sent.append(payload), len(_subs))[1]
+PW.subscribers = lambda: _subs
+try:
+    res = O.signals_post(O.SignalBody(side="BUY", entry=3571.9, sl=3568.0, tp1=3578.4,
+                                      tp2=3586.0, note="break of the London high"), FakeReq(tok))
+    check("the publish reports the devices it reached, not a vague success",
+          res.get("ok") is True and res.get("pushed") == 2 and res.get("devices") == 2, res)
+    check("exactly one card left for the signal", len(_sent) == 1)
+    card = _sent[0] if _sent else {}
+    body = card.get("body") or ""
+    check("the card states the entry price the owner typed",
+          "entry 3,571.90" in body, body)
+    check("and the stop and both targets, in order",
+          body.index("entry") < body.index("SL 3,568.00") < body.index("TP1 3,578.40")
+          < body.index("TP2 3,586.00"), body)
+    check("the title names the side and the instrument",
+          card.get("title") == "Desento · BUY XAUUSD", card.get("title"))
+    check("the note rides along, trimmed", "break of the London high" in body, body)
+    check("the tag is the signal's own, so a second publish cannot overwrite the first",
+          card.get("tag") == "astra6-signal-" + str(res["signal"]["id"]), card.get("tag"))
+    check("the card opens the terminal, not a dead link", card.get("url") == "/?src=signal", card.get("url"))
+    check("the stored row keeps the numbers the owner typed, recomputed by nobody",
+          [r["entry"] for r in O._read("signals.json", []) if r["id"] == res["signal"]["id"]] == [3571.9])
+    _sent.clear()
+    check("a signal with no side is refused before anything is pushed",
+          raises(lambda: O.signals_post(O.SignalBody(side="HOLD", entry=1.0, sl=2.0), FakeReq(tok)), 400)
+          and _sent == [])
+    check("a stop on the wrong side of the entry is refused before anything is pushed",
+          raises(lambda: O.signals_post(O.SignalBody(side="SELL", entry=3571.9, sl=3560.0), FakeReq(tok)), 400)
+          and _sent == [])
+    check("only the owner may publish", raises(lambda: O.signals_post(
+        O.SignalBody(side="BUY", entry=3571.9, sl=3568.0), FakeReq(O.make_session("visitor@gmail.com"))), 403)
+        and _sent == [])
+finally:
+    PW.broadcast, PW.subscribers = _b, _s
+
 print("\n%d passed, %d failed" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)

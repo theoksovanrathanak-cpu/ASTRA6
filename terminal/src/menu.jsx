@@ -8,7 +8,7 @@
    signals page uses, so one cookie covers both. */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { CalendarCard, GoldCard, AlertsCard, InstallCard } from './cards.jsx';
+import { CalendarCard, GoldCard, AlertsCard, InstallCard, SignalCard } from './cards.jsx';
 
 export function useOwner() {
   const [me, setMe] = useState({ ready: false, signed_in: false, email: null,
@@ -53,7 +53,7 @@ function loadGis() {
   });
 }
 
-export default function Menu({ open, onClose, me, refreshOwner, sym, onSym }) {
+export default function Menu({ open, onClose, me, refreshOwner, sym, onSym, price }) {
   const btn = useRef(null);
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
@@ -134,6 +134,8 @@ export default function Menu({ open, onClose, me, refreshOwner, sym, onSym }) {
         <CalendarCard />
         <GoldCard />
         <AlertsCard sym={sym === 'auto' || !sym ? 'XAUUSD' : sym} />
+        <SignalCard sym={sym === 'auto' || !sym ? 'XAUUSD' : sym} price={price}
+          owner={!!(me && me.owner)} />
         <InstallCard />
 
         <div className="sheet-sep" />

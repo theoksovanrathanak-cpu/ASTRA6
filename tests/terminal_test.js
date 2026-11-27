@@ -141,11 +141,31 @@ function boot(payload, opts) {
     ],
     watch: [], real: true,
   };
-  const ownerPayload = { signed_in: false, owner: false, google_ready: false, client_id: null };
+  const ownerPayload = opts && opts.owner
+    ? { signed_in: true, owner: true, email: 'owner@desento.test', google_ready: false, client_id: null }
+    : { signed_in: false, owner: false, google_ready: false, client_id: null };
+  const posts = [];
+  window.__posts = posts;
 
-  window.fetch = async (url) => {
+  window.fetch = async (url, init) => {
     const u = String(url);
     const down = opts && opts.down;
+    const method = (init && init.method) || 'GET';
+    if (u.indexOf('/api/signals') === 0) {
+      if (method === 'POST') {
+        const body = JSON.parse((init && init.body) || '{}');
+        posts.push(body);
+        if (opts && opts.sigreply) return opts.sigreply(body);
+        return { ok: true, status: 200, json: async () => ({ ok: true, pushed: 2, devices: 2,
+          signal: Object.assign({ id: 's1', at: 1795700181, by: 'owner', status: 'open' }, body) }) };
+      }
+      const posted = posts.length ? [Object.assign({ id: 's1', at: 1795700181, status: 'open' },
+        posts[posts.length - 1])] : [];
+      return { ok: true, status: 200, json: async () => ({ signals: posted.length ? posted : ((opts && opts.signals) || []) }) };
+    }
+    if (u.indexOf('/api/push/status') === 0) {
+      return { ok: true, status: 200, json: async () => ((opts && opts.push) || { ready: true, subscribers: 2 }) };
+    }
     if (u.indexOf('/api/calendar') === 0) return { ok: true, json: async () => (down ? { status: 'error' } : calPayload) };
     if (u.indexOf('/api/fundamentals/gold') === 0) return { ok: true, json: async () => (down ? { status: 'error' } : goldPayload) };
     if (u.indexOf('/api/owner/me') === 0) return { ok: true, json: async () => ownerPayload };
@@ -436,9 +456,70 @@ setTimeout(() => {
 
                   ok('the stylesheet carries the responsive rules', /@media \(max-width:820px\)/.test(css));
 
-                    console.log('');
-                    console.log(pass + ' passed, ' + fail + ' failed' + (fail ? '' : ' — TERMINAL SMOKE PASSED'));
-                    process.exit(fail ? 1 : 0);
+                    const w7 = boot(frame, { owner: true });
+                    setTimeout(() => {
+                      click(w7, '.mbtn[aria-label="Menu"]');
+                      setTimeout(() => {
+                        const sheet = (w7.document.querySelector('.sheet') || {}).textContent || '';
+                        ok('the drawer carries the send-signal form for the owner',
+                          /Send signal/i.test(sheet) && /Publish and notify phones/.test(sheet), sheet.slice(0, 160));
+                        const entryEl = w7.document.querySelector('.sigf input[aria-label="Entry price"]');
+                        ok('the entry is already on the live price the chart shows',
+                          !!entryEl && entryEl.value === '3571.32', entryEl && entryEl.value);
+                        ok('no stop yet means the button says why it will not send',
+                          /A signal needs its stop/.test(sheet) && !w7.document.querySelector('.siggo').disabled === false
+                          , sheet.slice(0, 120));
+                        const setV = (el, v) => {
+                          const d = Object.getOwnPropertyDescriptor(w7.HTMLInputElement.prototype, 'value');
+                          d.set.call(el, v);
+                          el.dispatchEvent(new w7.Event('input', { bubbles: true }));
+                        };
+                        setV(w7.document.querySelector('.sigf input[aria-label="Stop loss"]'), '3568.00');
+                        setTimeout(() => {
+                          const go = w7.document.querySelector('.siggo');
+                          ok('a buy entry with a stop below it arms the button', !!go && !go.disabled,
+                            go && go.disabled);
+                          click(w7, '.siggo');
+                          setTimeout(() => {
+                            const sent = (w7.__posts || [])[0];
+                            ok('publishing posts the signal to the server', !!sent && sent.side === 'BUY');
+                            ok('the card carries the entry price the owner saw, not a guess',
+                              !!sent && sent.entry === 3571.32 && sent.sl === 3568, sent);
+                            const after = (w7.document.querySelector('.sheet') || {}).textContent || '';
+                            ok('and the drawer says how many phones it reached',
+                              /Card sent to 2 phones/.test(after), after.slice(-200));
+                            ok('the published signal is listed under the form',
+                              /BUY/.test(after) && /entry/.test(after) && /3,571.32/.test(after));
+
+                            const w8 = boot(frame, { owner: true, sigreply: () => ({ ok: true, status: 400,
+                              json: async () => ({ detail: { error: 'a_buy_stop_sits_below_the_entry' } }) }) });
+                            setTimeout(() => {
+                              click(w8, '.mbtn[aria-label="Menu"]');
+                              setTimeout(() => {
+                                const setV8 = (el, v) => {
+                                  const d = Object.getOwnPropertyDescriptor(w8.HTMLInputElement.prototype, 'value');
+                                  d.set.call(el, v);
+                                  el.dispatchEvent(new w8.Event('input', { bubbles: true }));
+                                };
+                                setV8(w8.document.querySelector('.sigf input[aria-label="Stop loss"]'), '3590.00');
+                                setTimeout(() => {
+                                  const go8 = w8.document.querySelector('.siggo');
+                                  ok('a stop on the wrong side never arms the button', !!go8 && go8.disabled);
+                                  const t8 = (w8.document.querySelector('.sheet') || {}).textContent || '';
+                                  ok('and the rule is spelled out in the drawer',
+                                    /A BUY stop sits below the entry/.test(t8), t8.slice(-160));
+                                  ok('the signal form did not post anything it knew was wrong',
+                                    (w8.__posts || []).length === 0);
+                                  console.log('');
+                                  console.log(pass + ' passed, ' + fail + ' failed' + (fail ? '' : ' — TERMINAL SMOKE PASSED'));
+                                  process.exit(fail ? 1 : 0);
+                                }, 140);
+                              }, 150);
+                            }, 160);
+                          }, 140);
+                        }, 120);
+                      }, 160);
+                    }, 200);
                   }, 120);
                 }, 150);
               }, 150);
