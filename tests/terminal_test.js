@@ -70,8 +70,12 @@ const frame = {
 };
 
 const calls = [];
-function makeCtx() {
-  const rec = (name) => (...args) => { calls.push([name, ...args]); };
+function makeCtx(el) {
+  const own = (el && (el.__rec = el.__rec || []));
+  const rec = (name) => (...args) => {
+    calls.push([name, ...args]);
+    if (own) own.push([name, ...args]);
+  };
   return new Proxy({}, {
     get(t, k) {
       if (k === 'measureText') return (s) => ({ width: String(s).length * 5 });
@@ -94,7 +98,7 @@ function boot(payload, opts) {
 
   window.ResizeObserver = class { constructor(cb) { this.cb = cb; } observe() { this.cb([]); } disconnect() {} };
   window.devicePixelRatio = 1;
-  window.HTMLCanvasElement.prototype.getContext = () => makeCtx();
+  window.HTMLCanvasElement.prototype.getContext = function () { return makeCtx(this); };
   Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { get() { return 1000; } });
   Object.defineProperty(window.HTMLElement.prototype, 'clientHeight', { get() { return 420; } });
   window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {} });
@@ -250,8 +254,8 @@ setTimeout(() => {
     ok('the settings sheet opens from the navigation', /Chart settings/.test(s));
     ok('it offers the display mode, the numbers and the volume filter',
       /Display mode/.test(s) && /Numbers/.test(s) && /Volume filter/.test(s));
-    ok('it offers chart height, the sidebar and the value area',
-      /Chart height/.test(s) && /Analytics sidebar/.test(s) && /Value area/.test(s));
+    ok('it offers the chart split, the sidebar and the value area',
+      /Chart split/.test(s) && /Analytics sidebar/.test(s) && /Value area/.test(s));
 
     // switching a mode must repaint the cells and stick
     const modeBtn = [...doc.querySelectorAll('.toolbar .seg button')].find((b) => b.textContent === 'Delta');
@@ -338,9 +342,46 @@ setTimeout(() => {
               !!ohlcEl && /O\s*357\d/.test(ohlcEl.textContent) && /C\s*357\d/.test(ohlcEl.textContent),
               ohlcEl && ohlcEl.textContent);
             ok('the two charts are separated by a draggable divider', !!doc.querySelector('.splitter'));
+            ok('the footprint marks the stacked imbalance with its level count',
+              drawn.includes('S2'), drawn.filter((t) => /^S\d/.test(t)));
+            ok('the footprint marks absorption where size met no progress',
+              drawn.some((t) => /^ABS\s/.test(t)), drawn.filter((t) => /ABS/.test(t)));
+            ok('the legend names both marks',
+              /absorption/i.test(doc.querySelector('.legend').textContent)
+              && /stacked imbalance/i.test(doc.querySelector('.legend').textContent));
+            ok('the workspace is told to fit the window rather than overflow it',
+              /\.dx\{[^}]*height:100dvh/.test(css.replace(/\s+/g, ''))
+              && /\.work\{[^}]*min-height:0/.test(css.replace(/\s+/g, '')));
+            const footCanvas = doc.querySelector('.footprintpanel canvas');
+            const marksBtn = Array.from(doc.querySelectorAll('.toolbar .icobtn'))
+              .find((b) => /marks/i.test(b.textContent));
+            const rec0 = (footCanvas.__rec || []).length;
+            marksBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+            setTimeout(() => {
+              const afterMarks = (footCanvas.__rec || []).slice(rec0)
+                .filter((c) => c[0] === 'fillText').map((c) => String(c[1]));
+              ok('the marks can be switched off without losing the footprint',
+                !afterMarks.some((t) => /^ABS/.test(t)) && afterMarks.some((t) => /^357\d\.\d\d$/.test(t)),
+                afterMarks.slice(0, 6));
+            }, 90);
             const tb = (doc.querySelector('.toolbar') || {}).textContent || '';
             ok('every timeframe the archive can build is offered, and the daily one too',
               /1D/.test(tb) && !/1W/.test(tb), tb.slice(0, 120));
+
+            const fitBtn = Array.from(doc.querySelectorAll('.footprintpanel .p-head button'))
+              .find((b) => /^fit$/i.test(b.textContent.trim()));
+            ok('the footprint offers a one-click fit for the price range', !!fitBtn);
+            const fitRec0 = (footCanvas.__rec || []).length;
+            fitBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+            setTimeout(() => {
+              const recs = (footCanvas.__rec || []).slice(fitRec0)
+                .filter((c) => c[0] === 'fillText').map((c) => String(c[1]));
+              ok('fit redraws the tape and keeps every price level on it',
+                /\bon\b/.test(fitBtn.className) && recs.filter((t) => /^357\d\.\d\d$/.test(t)).length >= 5,
+                recs.slice(0, 6));
+              ok('the footprint says how to move it',
+                /drag to pan/.test(doc.querySelector('.legend').textContent));
+            }, 90);
 
             const w5 = boot({ ...frame, feed: { status: 'live', connected: true, age: 0.4, stale: false,
               price: 3571.32, bid: null, ask: null, spread: null, error: '' } });
@@ -348,8 +389,12 @@ setTimeout(() => {
               const t5 = (w5.document.body.textContent || '').replace(/\s+/g, ' ');
               ok('a wire with no bid or ask shows no quote rather than a made-up one',
                 /bid—/.test(t5) && /ask—/.test(t5) && /spr—/.test(t5), t5.slice(0, 160));
+              const w5Text = Array.from(w5.document.querySelectorAll('canvas'))
+                .flatMap((c) => (c.__rec || []))
+                .filter((c) => c[0] === 'fillText').map((c) => String(c[1]));
               ok('and its chart draws no bid or ask line for it',
-                !calls.slice(-300).some((c) => c[0] === 'fillText' && /BID|ASK/.test(String(c[1]))));
+                w5Text.length > 0 && !w5Text.some((t) => /BID|ASK/.test(t)),
+                w5Text.filter((t) => /BID|ASK/.test(t)));
 
               // a wider frame, so a zoom has room to show up in the candle count
               const many = [];

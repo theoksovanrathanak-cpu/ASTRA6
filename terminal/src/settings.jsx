@@ -14,7 +14,7 @@ export const DEFAULTS = {
   filter: 0,
   intensity: 1,
   rowH: 15,
-  chartH: 560,
+  chartH: 560,          // kept for older saved preferences; the column now fits the window
   sidebar: true,
   vaPct: 0.7,
   cvdRebase: false,
@@ -23,6 +23,7 @@ export const DEFAULTS = {
   grid: true,
   candles: 'mint',
   pocLines: true,
+  marks: true,
 };
 
 const clamp = (v, lo, hi, dflt) => {
@@ -49,6 +50,7 @@ function read() {
       grid: s.grid !== false,
       candles: s.candles === 'classic' ? 'classic' : 'mint',
       pocLines: s.pocLines !== false,
+      marks: s.marks !== false,
     };
   } catch (e) { return { ...DEFAULTS }; }
 }
@@ -163,10 +165,6 @@ export default function Settings({ open, onClose, prefs, set, quality, feed, lin
 
         <div className="sgrp">
           <div className="sgrp-h">Layout</div>
-          <Line k="Chart height" hint={prefs.chartH + ' px'}>
-            <input type="range" min="360" max="820" step="20" value={prefs.chartH}
-              onChange={(e) => set({ chartH: Number(e.target.value) })} style={{ width: 110 }} />
-          </Line>
           <Line k="Analytics sidebar">
             <div className="seg">
               <button className={prefs.sidebar ? 'on' : ''} onClick={() => set({ sidebar: true })}>Shown</button>
@@ -191,6 +189,12 @@ export default function Settings({ open, onClose, prefs, set, quality, feed, lin
               <option value="mint">Mint · coral</option>
               <option value="classic">Classic · brick</option>
             </select>
+          </Line>
+          <Line k="Order-flow marks" hint="imbalance cells, stacked runs and absorption bands">
+            <div className="seg">
+              <button className={prefs.marks !== false ? 'on' : ''} onClick={() => set({ marks: true })}>Shown</button>
+              <button className={prefs.marks === false ? 'on' : ''} onClick={() => set({ marks: false })}>Hidden</button>
+            </div>
           </Line>
           <Line k="POC / value area lines" hint="drawn across the footprint">
             <div className="seg">

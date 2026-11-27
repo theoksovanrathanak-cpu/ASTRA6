@@ -122,8 +122,9 @@ setTimeout(() => {
     /\.toolbar\{[^}]*overflow-x:auto/.test(css.replace(/\s+/g, '')) || /overflow-x:auto/.test(css));
   ok('the bottom bar keeps clear of the iPhone home indicator',
     /env\(safe-area-inset-bottom\)/.test(css));
-  ok('a phone chart is one screen tall, not a 56vh slice of a desktop column',
-    /height:calc\(100vh\s*-\s*var\(--h-nav\)\s*-\s*var\(--h-tool\)\s*-\s*60px\)/.test(css));
+  ok('a phone chart takes the whole column between the bars, not a slice of it',
+    /\.stack\{[^}]*height:100%/.test(css)
+    && /\.pricepanel,\s*\.footprintpanel\{[^}]*flex:\s*1 1 auto/.test(css));
 
   setTimeout(() => {
     console.log('');

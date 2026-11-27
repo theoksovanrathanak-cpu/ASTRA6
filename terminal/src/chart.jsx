@@ -66,22 +66,26 @@ function geomOf(data, W, H, S) {
   if (!isFinite(top)) { top = 0; bottom = 0; }
   const allRows = Math.max(1, Math.round((top - bottom) / step) + 1);
   const plotH = Math.max(80, H - HEAD_H - AXIS_H);
-  const rows = Math.max(4, Math.min(allRows, Math.floor(plotH / rowH)));
+  const fit = !!S.fit;
+  // "fit" squeezes every traded level of the visible candles into the height on offer, so the
+  // whole tape is on screen without dragging. Otherwise the rows keep their readable height
+  // and the tape is panned.
+  const rows = fit ? allRows : Math.max(4, Math.min(allRows, Math.floor(plotH / rowH)));
   const maxOff = Math.max(0, allRows - rows);
-  const off = Math.max(0, Math.min(maxOff, Math.round(pan || 0)));
+  const off = fit ? 0 : Math.max(0, Math.min(maxOff, Math.round(pan || 0)));
   // a short price range would leave a dead band under the tape: scale the rows up a little
   // and centre them, so the chart always uses the height it was given
-  let rh = rowH;
+  let rh = fit ? Math.max(9.5, Math.min(18, plotH / allRows)) : rowH;
   let pad = 0;
-  if (allRows <= rows && allRows * rowH < plotH) {
+  if (!fit && allRows <= rows && allRows * rowH < plotH) {
     rh = Math.min(rowH * 2, plotH / allRows);
     pad = Math.max(0, (plotH - allRows * rh) / 2);
   }
   return { view, start, n, barW, plotW, plotH, rows, allRows, off, top, step, rowH, maxOff,
-    rh: Math.max(11, rh), y0: HEAD_H + Math.round(pad) };
+    rh: Math.max(fit ? 9 : 11, rh), y0: HEAD_H + Math.round(pad), fit };
 }
 
-export default function Footprint({ data, view, opts, hover: shared, onHover, onPan, onZoom, full }) {
+export default function Footprint({ data, view, opts, hover: shared, onHover, onPan, onZoom, full, fit }) {
   const box = useRef(null);
   const cvs = useRef(null);
   const [size, setSize] = useState({ w: 900, h: 460 });
@@ -89,7 +93,7 @@ export default function Footprint({ data, view, opts, hover: shared, onHover, on
   const [local, setLocal] = useState(null);
   const gesture = useRef(null);
 
-  const { mode, fmt, filter, intensity, rowH, onUse247, pocLines } = opts;
+  const { mode, fmt, filter, intensity, rowH, onUse247, pocLines, marks } = opts;
   const barW = (view && view.barW) || 58;
   const hover = local || shared || null;
 
@@ -104,10 +108,10 @@ export default function Footprint({ data, view, opts, hover: shared, onHover, on
     return () => { ro.disconnect(); window.removeEventListener('resize', measure); };
   }, []);
 
-  const S = { barW, pan, rowH, start: view && view.start, n: view && view.n };
+  const S = { barW, pan, rowH, fit, start: view && view.start, n: view && view.n };
   const geom = useMemo(
     () => geomOf(data, size.w, size.h, S),
-    [data, size.w, size.h, barW, pan, rowH, view && view.start, view && view.n],
+    [data, size.w, size.h, barW, pan, rowH, fit, view && view.start, view && view.n],
   );
 
   useEffect(() => {
@@ -121,8 +125,8 @@ export default function Footprint({ data, view, opts, hover: shared, onHover, on
     const x = c.getContext('2d');
     x.setTransform(dpr, 0, 0, dpr, 0, 0);
     draw(x, W, H, data, geom, { mode, fmt, filter: filter || 0, intensity: intensity || 1, rowH,
-      pocLines: pocLines !== false }, hover);
-  }, [size, data, geom, mode, fmt, filter, intensity, rowH, pocLines, hover]);
+      pocLines: pocLines !== false, showMarks: marks !== false }, hover);
+  }, [size, data, geom, mode, fmt, filter, intensity, rowH, pocLines, marks, hover]);
 
   const hit = useCallback((px, py) => {
     if (!data || !geom.view.length) return null;
@@ -193,6 +197,8 @@ export default function Footprint({ data, view, opts, hover: shared, onHover, on
     if (!gesture.current || !gesture.current.points || gesture.current.points.size === 0) gesture.current = null;
   };
 
+  useEffect(() => { if (fit) setPan(0); }, [fit]);
+
   const hasBars = !!(data && data.bars && data.bars.length);
   const tip = hasBars && hover && hover.x != null
     ? (hover.kind === 'cell' ? cellTip(hover, data, fmt) : barTip(hover, data, fmt))
@@ -258,6 +264,11 @@ function cellTip(h, data, fmtMode) {
   const total = buy + sell;
   rows.push(`<div class="row"><span class="m">delta</span><span class="${buy - sell >= 0 ? 'g' : 'r'}">${sgn(buy - sell)} of ${total}</span></div>`);
   if (mark) rows.push(`<div class="row"><span class="a">${mark.side === 'buy' ? 'ask' : 'bid'} imbalance</span><span class="a">${Math.round(mark.ratio * 100)}%</span></div>`);
+  const stack = bar && (bar.stacks || []).find((st) => h.price <= Math.max(st.from, st.to) + 1e-9
+    && h.price >= Math.min(st.from, st.to) - 1e-9);
+  if (stack) rows.push(`<div class="row"><span class="a">stacked ${stack.side === 'buy' ? 'ask' : 'bid'}</span><span class="a">${stack.levels} levels</span></div>`);
+  const abs = (data.absorption || []).find((a) => Math.abs(a.price - h.price) < 1e-9);
+  if (abs) rows.push(`<div class="row"><span class="b">absorption</span><span class="b">${abs.candles} candles · ${fmtV(abs.volume, 'plain')}</span></div>`);
   return rows.join('');
 }
 
@@ -317,6 +328,7 @@ function draw(x, W, H, data, g, o, hover) {
   }
 
   // ---- cells
+  const marksOn = o.showMarks !== false || mode === 'imbalance';
   const marksBy = {};
   ((data.imbalance && data.imbalance.bars) || []).forEach((m) => { marksBy[m.t0] = m.marks || []; });
 
@@ -327,7 +339,7 @@ function draw(x, W, H, data, g, o, hover) {
   }));
 
   x.textBaseline = 'middle';
-  const fs = rowH >= 17 ? 10.5 : rowH >= 15 ? 10 : 9.5;
+  const fs = Math.min(rowH >= 17 ? 10.5 : rowH >= 15 ? 10 : 9.5, Math.max(7.5, rowH - 2.5));
   const font = (w) => `${w} ${fs}px ${'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace'}`;
 
   g.view.forEach((b, ci) => {
@@ -349,7 +361,7 @@ function draw(x, W, H, data, g, o, hover) {
       const total = (buy || 0) + (sell || 0) + (flat || 0);
       if (filter && total < filter) return;
 
-      const mark = marks.find((m) => Math.abs(m.price - price) < 1e-6);
+      const mark = marksOn ? marks.find((m) => Math.abs(m.price - price) < 1e-6) : null;
       const heat = Math.min(1, total / maxTotal) * 0.34 * (intensity || 1);
       const up = (buy || 0) > (sell || 0);
       const down = (sell || 0) > (buy || 0);
@@ -361,10 +373,14 @@ function draw(x, W, H, data, g, o, hover) {
       }
 
       if (mark) {
-        x.fillStyle = mark.side === 'buy' ? 'rgba(47,146,104,.20)' : 'rgba(184,73,79,.20)';
+        const buySide = mark.side === 'buy';
+        x.fillStyle = buySide ? 'rgba(32,201,151,.30)' : 'rgba(240,100,112,.30)';
         x.fillRect(bx + 1, y, cw - 1, rowH - 1);
-        x.fillStyle = mark.side === 'buy' ? '#20C997' : '#F06470';
-        x.fillRect(mark.side === 'buy' ? bx + 1 : bx + cw - 2, y, 2, rowH - 1);
+        x.fillStyle = buySide ? '#2CE6A5' : '#FF6575';
+        x.fillRect(buySide ? bx + cw - 3 : bx + 1, y, 3, rowH - 2);
+        x.strokeStyle = buySide ? 'rgba(44,230,165,.60)' : 'rgba(255,101,117,.60)';
+        x.lineWidth = 1;
+        x.strokeRect(bx + 1.5, y + 0.5, cw - 2, rowH - 1);
       } else if (heat > 0.01) {
         const col = up ? '47,146,104' : down ? '184,73,79' : '120,134,152';
         x.fillStyle = 'rgba(' + col + ',' + heat.toFixed(3) + ')';
@@ -444,6 +460,86 @@ function draw(x, W, H, data, g, o, hover) {
       }
       x.fillText(label, cx, cellY);
     });
+  });
+
+  // ---- stacked imbalance: a bracket down the edge of the column it spans
+  if (marksOn) {
+    g.view.forEach((b, ci) => {
+      const bx = PAD_L + ci * g.barW;
+      const cw = g.barW - 1;
+      const barMask = ((data.imbalance && data.imbalance.bars) || []).find((m) => m.t0 === b.t0);
+      (barMask && barMask.stacks || []).forEach((st) => {
+        const r1 = Math.round((g.top - st.from) / g.step) - g.off;
+        const r2 = Math.round((g.top - st.to) / g.step) - g.off;
+        const top = y0 + Math.min(r1, r2) * rowH;
+        const bot = y0 + (Math.max(r1, r2) + 1) * rowH;
+        if (bot < y0 || top > yEnd) return;
+        const buySide = st.side === 'buy';
+        const edge = buySide ? bx + cw - 2 : bx + 1;
+        const t = Math.max(y0, top) + 1;
+        const b = Math.min(yEnd, bot) - 1;
+        const colour = buySide ? '#2CE6A5' : '#FF6575';
+        x.strokeStyle = colour;
+        x.lineWidth = 3;
+        x.beginPath();
+        x.moveTo(buySide ? edge + 1.5 : edge + 0.5, t);
+        x.lineTo(buySide ? edge + 1.5 : edge + 0.5, b);
+        x.stroke();
+        // a cap at each end, so a two-level run reads as a bracket rather than a stray line
+        x.lineWidth = 1.5;
+        const capX = buySide ? edge - 3 : edge + 1;
+        x.beginPath();
+        x.moveTo(capX, t); x.lineTo(capX + 4, t);
+        x.moveTo(capX, b); x.lineTo(capX + 4, b);
+        x.stroke();
+        x.lineWidth = 1;
+        if (b - t > 24) {
+          const tag = 'S' + st.levels;
+          x.font = '700 7.5px ui-monospace,Menlo,monospace';
+          const tw = x.measureText(tag).width + 4;
+          const tx = buySide ? bx + cw - tw - 5 : bx + 5;
+          x.fillStyle = 'rgba(13,18,26,.85)';
+          x.fillRect(tx - 1, t + 1, tw, 10);
+          x.fillStyle = colour;
+          x.textAlign = 'left';
+          x.fillText(tag, tx + 1, t + 7);
+        }
+      });
+    });
+  }
+
+  // ---- absorption: the levels where size met little progress
+  if (marksOn) {
+    (data.absorption || []).slice(0, 4).forEach((a) => {
+      const row = Math.round((g.top - a.price) / g.step) - g.off;
+      if (row < 0 || row >= g.rows) return;
+      const y = y0 + row * rowH + rowH / 2;
+      x.strokeStyle = 'rgba(245,196,81,.55)';
+      x.setLineDash([5, 4]);
+      x.beginPath(); x.moveTo(0, Math.round(y) + 0.5); x.lineTo(right, Math.round(y) + 0.5); x.stroke();
+      x.setLineDash([]);
+      const tag = 'ABS ' + fmtV(a.volume, 'plain');
+      x.font = '700 8px ui-monospace,Menlo,monospace';
+      const tw = x.measureText(tag).width + 8;
+      x.fillStyle = 'rgba(245,196,81,.16)';
+      x.fillRect(0, y - 7, tw, 14);
+      x.strokeStyle = 'rgba(245,196,81,.45)';
+      x.strokeRect(0.5, y - 6.5, tw - 1, 13);
+      x.fillStyle = '#F5C451';
+      x.textAlign = 'left';
+      x.fillText(tag, 4, y);
+    });
+  }
+
+  // ---- exhaustion: a dot over the candle it was seen in
+  (data.showExhaustion === false ? [] : (data.exhaustion || [])).slice(0, 12).forEach((e) => {
+    const ci = g.view.findIndex((b) => b.t0 === e.t0);
+    if (ci < 0) return;
+    const bx = PAD_L + ci * g.barW;
+    x.fillStyle = '#718096';
+    x.beginPath();
+    x.arc(bx + (g.barW - 1) / 2, y0 - 20, 2, 0, Math.PI * 2);
+    x.fill();
   });
 
   // ---- column headers: delta per candle

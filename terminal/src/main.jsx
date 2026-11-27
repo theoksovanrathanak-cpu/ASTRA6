@@ -152,6 +152,7 @@ function App() {
   const [pick, setPick] = useState(false);
   const [search, setSearch] = useState('');
   const [tool, setTool] = useState('');
+  const [fit, setFit] = useState(false);
   const [toolOpen, setToolOpen] = useState(false);
   const set = (k, v) => setQ((old) => ({ ...old, [k]: v }));
 
@@ -233,10 +234,7 @@ function App() {
     return () => window.removeEventListener('keydown', esc);
   }, [full, tool]);
 
-  const chartH = prefs.chartH;
-  const split = clamp(prefs.split ?? 0.42, 0.22, 0.72);
-  const priceH = Math.round(chartH * split);
-  const footH = Math.max(240, chartH - priceH);
+  const split = clamp(prefs.split ?? 0.42, 0.18, 0.78);
 
   const onSplit = (e) => {
     e.preventDefault();
@@ -244,7 +242,8 @@ function App() {
     const h0 = split;
     const move = (ev) => {
       const dy = ev.clientY - y0;
-      setPrefs({ split: clamp(h0 + dy / Math.max(320, chartH), 0.22, 0.72) });
+      const h = (stack.current && stack.current.clientHeight) || 520;
+      setPrefs({ split: clamp(h0 + dy / Math.max(240, h), 0.18, 0.78) });
     };
     const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
     window.addEventListener('pointermove', move);
@@ -381,6 +380,10 @@ function App() {
           </select>
         </label>
         <div className="tb-right">
+          <button className={'icobtn' + (prefs.marks !== false ? ' on' : '')}
+            onClick={() => setPrefs({ marks: prefs.marks === false })}
+            title="Imbalance, stacked imbalance and absorption marks on the footprint"
+            aria-label="Order-flow marks">marks</button>
           <button className={'icobtn' + (prefs.volume ? ' on' : '')} onClick={() => setPrefs({ volume: !prefs.volume })}
             title="Volume histogram on the price chart" aria-label="Volume histogram">vol</button>
           <button className={'icobtn' + (prefs.sidebar ? ' on' : '')} onClick={() => setPrefs({ sidebar: !prefs.sidebar })}
@@ -397,7 +400,7 @@ function App() {
         <div className="stack" ref={stack}>
           {showPrice ? (
             <section className={'panel t-price pricepanel' + (full === 'price' ? ' zoomed' : '')}
-              style={full === 'price' ? null : { height: priceH }}>
+              style={full === 'price' ? null : { flex: '0 0 ' + (split * 100).toFixed(2) + '%' }}>
               <div className="p-head">
                 Price · {data?.symbol || 'XAUUSD'} · {TF.find(([v]) => v === q.tf)?.[1] || q.tf}
                 <span className="ohlc">
@@ -463,11 +466,18 @@ function App() {
 
           {showFoot ? (
             <section className={'panel t-foot footprintpanel' + (full === 'footprint' ? ' zoomed' : '')}
-              style={full === 'footprint' ? null : { height: footH, flex: 1 }}>
+              style={full === 'footprint' ? null : { flex: '1 1 0' }}>
               <div className="p-head">
                 Footprint · {data?.symbol || 'XAUUSD'} · {TF.find(([v]) => v === q.tf)?.[1] || q.tf} · {q.step} grid
                 <span className="r">
                   <span className="m">{MODES.find(([v]) => v === prefs.mode)?.[1]}</span>
+                  <button className={'tiny' + (fit ? ' on' : '')}
+                    title="Fit every traded level of these candles into the height, instead of panning"
+                    onClick={() => setFit(!fit)}>fit</button>
+                  <button className="tiny" title="Trade the price chart's share for the footprint's"
+                    onClick={() => setPrefs({ split: split > 0.45 ? 0.22 : 0.48 })}>
+                    {split > 0.45 ? 'focus' : 'split view'}
+                  </button>
                   <span>{visible.length} candles</span>
                   <button className="tiny" onClick={() => setFull(full === 'footprint' ? '' : 'footprint')}>
                     {full === 'footprint' ? 'exit full screen' : 'full screen'}
@@ -475,17 +485,20 @@ function App() {
                 </span>
               </div>
               <Footprint data={viewData} view={view} opts={{ ...prefs, pocLines: prefs.pocLines,
-                onUse247: () => set('sym', 'XAUUSD247') }}
+                marks: prefs.marks, onUse247: () => set('sym', 'XAUUSD247') }}
                 hover={hover} onHover={setHover}
-                onPan={onPan} onZoom={onZoom} full={full === 'footprint'}
+                onPan={onPan} onZoom={onZoom} full={full === 'footprint'} fit={fit}
                 onFull={(v) => setFull(v ? 'footprint' : '')} />
               <div className="legend">
                 <span><i style={{ background: 'var(--bull)' }} />ask imbalance</span>
                 <span><i style={{ background: 'var(--bear)' }} />bid imbalance</span>
                 <span><i style={{ background: 'var(--poc)' }} />POC</span>
                 <span><i style={{ background: 'var(--va)' }} />VAH / VAL</span>
+                <span><i style={{ background: 'var(--poc)', height: 3 }} />absorption</span>
+                <span><i style={{ background: 'var(--ink-2)', height: 3 }} />stacked imbalance</span>
                 <span className="m">cell = bid on the left, ask on the right</span>
                 <span className="m">a dim · is a quote that repeated the price and voted for neither side</span>
+                <span className="m">drag to pan · shift-drag or pinch to zoom · double-click to reset</span>
               </div>
             </section>
           ) : null}
