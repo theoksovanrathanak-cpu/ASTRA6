@@ -181,6 +181,31 @@ check("no key material ever leaves the diagnostic",
       "exnsk-abcdef" not in str(D2) and raw.hex() not in str(D2), "leak")
 sys.modules.pop("requests", None)
 
+print("finding the Gateway host the account was given")
+os.environ.pop("EXN_DISCOVERY_BASE_URL", None)
+for alias in ("EXN_GATEWAY_URL", "EXN_GATEWAY", "EXNESS_GATEWAY_URL", "EXNESS_DISCOVERY_BASE_URL"):
+    os.environ.pop(alias, None)
+check("with no Gateway set, the review hosts are the fallback and it is visible",
+      [g for g in O.gateways()] == list(O.REVIEW_HOSTS) and O.gateway_env() == ("", ""))
+for alias in ("EXN_GATEWAY_URL", "EXN_GATEWAY", "EXNESS_GATEWAY_URL", "EXNESS_DISCOVERY_BASE_URL"):
+    os.environ[alias] = "https://gw-%s.exness.com" % alias.lower()
+    name, value = O.gateway_env()
+    check("%s is honoured as the Gateway, since Exness' own examples use it" % alias,
+          value == "https://gw-%s.exness.com" % alias.lower()
+          and O.gateways() == [value], (name, value))
+    D = O.diagnose()
+    check("and the diagnostic names which variable carried it", D["gateway_env_name"] == alias
+          and D["gateway_env"], (D["gateway_env_name"], D["gateway_env"]))
+    os.environ.pop(alias, None)
+os.environ["EXN_DISCOVERY_BASE_URL"] = "https://gw-real.exness.com"
+check("the documented name wins when several are set",
+      O.gateway_env()[0] == "EXN_DISCOVERY_BASE_URL", O.gateway_env())
+check("a host being tried is probed before the configured one, without duplication",
+      O.gateways(["https://gw-candidate.exness.com"])[0] == "https://gw-candidate.exness.com"
+      and O.gateways(["https://gw-real.exness.com"]) == ["https://gw-real.exness.com"],
+      O.gateways(["https://gw-real.exness.com"]))
+os.environ.pop("EXN_DISCOVERY_BASE_URL", None)
+
 print("the helper the chart asks through")
 _M = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "main.py")).read()
 check("the terminal's history is Exness market data, not a third-party chart feed",

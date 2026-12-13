@@ -251,7 +251,8 @@ def _base_url(value: str) -> str:
     from urllib.parse import urlsplit
     u = urlsplit(value.strip())
     if u.scheme != "https" or not u.hostname or u.username or u.password or u.query or u.fragment:
-        raise ValueError("EXN_DISCOVERY_BASE_URL must be an https base URL")
+        raise ValueError("the Exness Gateway host must be an https base URL "
+                         "(EXN_DISCOVERY_BASE_URL)")
     return "https://" + u.netloc
 
 
@@ -295,11 +296,32 @@ def _get_json(host: str, path_with_query: str) -> dict:
 REVIEW_HOSTS = ("https://api.exness.com", "https://api.exness-api.com")
 
 
-def gateways() -> list:
-    given = _env("EXN_DISCOVERY_BASE_URL")
-    if given:
-        return [_base_url(given)]
-    return list(REVIEW_HOSTS)
+# The setting is documented under EXN_DISCOVERY_BASE_URL, but the three names below all
+# appear in Exness' own examples and in guides for this API. A Gateway host stored under any
+# of them is the same host, so read the first one that is set rather than silently falling
+# back to the review hosts - which is indistinguishable from "not configured" from outside.
+GATEWAY_NAMES = ("EXN_DISCOVERY_BASE_URL", "EXN_GATEWAY_URL", "EXN_GATEWAY",
+                 "EXNESS_GATEWAY_URL", "EXNESS_DISCOVERY_BASE_URL")
+
+
+def gateway_env():
+    """(name, value) of the Gateway setting that is actually set, or ("", "")."""
+    for name in GATEWAY_NAMES:
+        value = _env(name)
+        if value:
+            return name, value
+    return "", ""
+
+
+def gateways(extra=None) -> list:
+    """Candidate Gateway hosts, the one being asked about first, then the configured one."""
+    out = []
+    name, given = gateway_env()
+    for host in list(extra or []) + ([given] if given else list(REVIEW_HOSTS)):
+        base = _base_url(host)
+        if base not in out:
+            out.append(base)
+    return out
 
 
 def access_point(force: bool = False) -> str:
@@ -881,7 +903,7 @@ def candles(sym: str = "", timeframe: str = "M1", count: int = 200,
     return out
 
 
-def diagnose() -> dict:
+def diagnose(extra_gateway: str = "") -> dict:
     """Why the venue answers the way it does - shapes, hosts and status codes, never keys.
 
     A 401 from discovery cannot be told apart from outside the account: wrong key, a
@@ -893,6 +915,7 @@ def diagnose() -> dict:
     import datetime
     out = {
         "configured": configured(), "missing": missing(), "gateway_env": "",
+        "gateway_env_name": "", "gateway_env_names": [],
         "candidates": [], "api_key": {}, "private_key": {}, "account_id": {},
         "clock_offset_s": None, "access_point": "", "cached_gateway": "",
         "state_error": "", "verdict": "",
@@ -921,7 +944,10 @@ def diagnose() -> dict:
     acc = _env("EXN_ACCOUNT_ID")
     out["account_id"] = {"set": bool(acc), "numeric": bool(re.fullmatch(r"[1-9][0-9]*", acc)),
                          "digits": len(acc)}
-    out["gateway_env"] = _env("EXN_DISCOVERY_BASE_URL")
+    gname, gvalue = gateway_env()
+    out["gateway_env"] = gvalue
+    out["gateway_env_name"] = gname
+    out["gateway_env_names"] = list(GATEWAY_NAMES)
     with _LOCK:
         out["access_point"] = _STATE["access_point"]
         out["cached_gateway"] = _STATE["gateway"]
@@ -930,7 +956,7 @@ def diagnose() -> dict:
     if configured() and out["account_id"]["numeric"]:
         import requests
         path = "/v1/trading/access-point?account_id=" + acc
-        for gw in gateways():
+        for gw in gateways([extra_gateway] if extra_gateway else None):
             row = {"host": gw, "status": None, "code": "", "detail": "", "offset_s": None}
             try:
                 r = requests.get(gw + path, headers=signed_headers(path), timeout=12,

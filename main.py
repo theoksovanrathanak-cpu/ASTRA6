@@ -6059,7 +6059,7 @@ def get_orderflow():
 
 
 @app.get("/api/orderflow/diagnose")
-def orderflow_diagnose():
+def orderflow_diagnose(gateway: str = ""):
     """Why the venue answers the way it does: setting shapes and per-host status codes.
 
     Public on purpose - it carries no key material, no account number and no headers, only
@@ -6068,7 +6068,13 @@ def orderflow_diagnose():
     """
     try:
         import orderflow as OF
-        return OF.diagnose()
+        if gateway:
+            # Only ever a signed GET to an https *.exness.com host: this endpoint must not
+            # become a way to make the server fetch arbitrary URLs.
+            host = gateway.split("://", 1)[-1].split("/", 1)[0].lower()
+            if not gateway.startswith("https://") or not host.endswith(".exness.com"):
+                return {"verdict": "gateway must be an https *.exness.com host"}
+        return OF.diagnose(gateway)
     except Exception as e:
         return {"verdict": "diagnose failed: " + str(e)[:120]}
 
