@@ -69,6 +69,7 @@ _STATE = {
     "symbol_error": "",
     "inst_error": "",
     "inst_raw": "",
+    "discovery_error": "",
     "last_tick": 0.0,
     "started": 0.0,
     "messages": 0,                       # frames seen
@@ -325,8 +326,11 @@ def access_point(force: bool = False) -> str:
         with _LOCK:
             _STATE["access_point"] = ap
             _STATE["gateway"] = gw
+            _STATE["discovery_error"] = ""
         return ap
-    raise RuntimeError("discovery failed: " + "; ".join(tried))
+    why = "discovery failed: " + "; ".join(tried)
+    _set(discovery_error=why[:240])
+    raise RuntimeError(why)
 
 
 def account() -> dict:
@@ -697,7 +701,7 @@ def snapshot(sym: str = "") -> dict:
         "source": "Exness Trading API · ticks",
         "windows_s": list(WINDOWS),
         "connected": state["connected"],
-        "error": state["error"],
+        "error": state["error"] or state.get("discovery_error", ""),
         "method": ("Each tick is booked as buying when the quoted price rises and selling "
                    "when it falls; the delta is their difference. A retail broker does not "
                    "publish per-trade aggressor side, so this is a tick-rule proxy, not "
@@ -873,7 +877,105 @@ def candles(sym: str = "", timeframe: str = "M1", count: int = 200,
         if not rows:
             out["error"] = "Exness returned no candles"
     except Exception as e:                      # auth, network, schema - all reported
-        out["error"] = str(e)[:160]
+        out["error"] = str(e)[:300]
+    return out
+
+
+def diagnose() -> dict:
+    """Why the venue answers the way it does - shapes, hosts and status codes, never keys.
+
+    A 401 from discovery cannot be told apart from outside the account: wrong key, a
+    private key that does not belong to it, a rotated key, or the wrong Gateway host. This
+    reports only what is safe to publish - whether each setting is present and well formed,
+    whether the two halves of the key pair agree, the clock offset the gateway sees, and the
+    exact status each candidate Gateway host returned.
+    """
+    import datetime
+    out = {
+        "configured": configured(), "missing": missing(), "gateway_env": "",
+        "candidates": [], "api_key": {}, "private_key": {}, "account_id": {},
+        "clock_offset_s": None, "access_point": "", "cached_gateway": "",
+        "state_error": "", "verdict": "",
+    }
+    key_id = _env("EXN_API_KEY")
+    out["api_key"] = {
+        "set": bool(key_id),
+        "starts_exnsk": key_id.startswith("exnsk"),
+        "length": len(key_id),
+    }
+    raw = _env("EXN_PRIVATE_KEY")
+    shape = "absent"
+    if raw:
+        t = raw.strip()
+        shape = ("pem" if t.startswith("-----BEGIN") else
+                 "hex128" if re.fullmatch(r"[0-9a-fA-F]{128}", re.sub(r"[\s'\"]+", "", t))
+                 else "unrecognised")
+    priv = {"set": bool(raw), "shape": shape, "loads": False, "error": ""}
+    try:
+        _load_key(raw)                      # also proves the public half matches the seed
+        priv["loads"] = True
+    except Exception as e:
+        priv["error"] = str(e)[:120]
+    out["private_key"] = priv
+
+    acc = _env("EXN_ACCOUNT_ID")
+    out["account_id"] = {"set": bool(acc), "numeric": bool(re.fullmatch(r"[1-9][0-9]*", acc)),
+                         "digits": len(acc)}
+    out["gateway_env"] = _env("EXN_DISCOVERY_BASE_URL")
+    with _LOCK:
+        out["access_point"] = _STATE["access_point"]
+        out["cached_gateway"] = _STATE["gateway"]
+        out["state_error"] = _STATE.get("error") or _STATE.get("discovery_error", "")
+
+    if configured() and out["account_id"]["numeric"]:
+        import requests
+        path = "/v1/trading/access-point?account_id=" + acc
+        for gw in gateways():
+            row = {"host": gw, "status": None, "code": "", "detail": "", "offset_s": None}
+            try:
+                r = requests.get(gw + path, headers=signed_headers(path), timeout=12,
+                                 allow_redirects=False)
+                row["status"] = r.status_code
+                try:
+                    body = r.json()
+                    row["code"] = str(body.get("code") or body.get("errorCode") or "")
+                    row["detail"] = str(body.get("message") or body.get("errorMessage")
+                                        or body.get("detail") or "")[:120]
+                except Exception:
+                    row["detail"] = (r.text or "")[:80].replace("\n", " ")
+                stamp = r.headers.get("Date")
+                if stamp:
+                    try:
+                        seen = datetime.datetime.strptime(stamp, "%a, %d %b %Y %H:%M:%S GMT") \
+                            .replace(tzinfo=datetime.timezone.utc).timestamp()
+                        row["offset_s"] = round(time.time() - seen, 1)
+                        if out["clock_offset_s"] is None:
+                            out["clock_offset_s"] = row["offset_s"]
+                    except Exception:
+                        pass
+                if r.status_code == 200:
+                    ap = (r.json() or {}).get("access_point") or ""
+                    row["detail"] = "access point resolved" if ap else "no access_point"
+            except Exception as e:
+                row["detail"] = str(e)[:120]
+            out["candidates"].append(row)
+
+    ok = [c for c in out["candidates"] if c["status"] == 200]
+    if not out["configured"]:
+        out["verdict"] = ("missing %s in the service environment"
+                          % ", ".join(out["missing"] or ["settings"]))
+    elif not out["api_key"]["starts_exnsk"]:
+        out["verdict"] = "EXN_API_KEY does not look like an Exness key (expected exnsk-...)"
+    elif not out["private_key"]["loads"]:
+        out["verdict"] = "EXN_PRIVATE_KEY is unusable: " + (out["private_key"]["error"] or "bad shape")
+    elif ok:
+        out["verdict"] = "the venue accepted the key; the access point is reachable"
+    elif any(c["status"] in (401, 403) for c in out["candidates"]):
+        out["verdict"] = ("the venue rejected the key at discovery (401/403). Either the key pair "
+                          "does not match this account, the key was rotated or revoked, or "
+                          "EXN_DISCOVERY_BASE_URL points at a host this account cannot use")
+    elif out["candidates"]:
+        out["verdict"] = "no Gateway host answered successfully; check EXN_DISCOVERY_BASE_URL"
     return out
 
 

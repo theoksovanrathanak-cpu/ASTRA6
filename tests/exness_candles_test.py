@@ -118,6 +118,69 @@ junk = O.candles("XAUUSDm", "M1", 10, get=get)
 check("a candle with no usable price is dropped rather than drawn as zero",
       junk["ok"] is False and junk["rows"] == [], junk)
 
+print("the diagnostic that explains a refusal")
+import sys
+import types
+
+O.configured = lambda: False
+O.missing = lambda: ["EXN_API_KEY", "EXN_PRIVATE_KEY", "EXN_ACCOUNT_ID"]
+D0 = O.diagnose()
+check("nothing configured is named, and no request is attempted",
+      "missing" in D0["verdict"] and "EXN_API_KEY" in D0["verdict"]
+      and D0["candidates"] == [], D0["verdict"])
+
+O.missing = lambda: []
+O.configured = lambda: True
+os.environ.update({"EXN_API_KEY": "exnsk-abcdef", "EXN_ACCOUNT_ID": "12345678",
+                   "EXN_PRIVATE_KEY": "zz"})
+D1 = O.diagnose()
+check("an Exness key is recognised by its prefix", D1["api_key"]["starts_exnsk"] is True)
+check("a 2-character private key is reported as unusable, with the reason",
+      D1["private_key"]["loads"] is False and D1["private_key"]["shape"] == "unrecognised"
+      and D1["private_key"]["error"], D1["private_key"])
+check("and the verdict says which setting to fix", "EXN_PRIVATE_KEY" in D1["verdict"], D1["verdict"])
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives import serialization
+seed = Ed25519PrivateKey.generate()
+raw = seed.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw,
+                         serialization.NoEncryption())
+pub = seed.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+os.environ["EXN_PRIVATE_KEY"] = raw.hex() + pub.hex()
+called = {}
+
+
+class FakeResp:
+    status_code = 401
+    text = '{"code":"1001","message":"AUTH_INVALID_SIGNATURE"}'
+    headers = {"Date": "Thu, 01 Jan 2026 00:00:00 GMT"}
+
+    def json(self):
+        return {"code": "1001", "message": "AUTH_INVALID_SIGNATURE"}
+
+
+fake = types.ModuleType("requests")
+fake.get = lambda url, **kw: (called.setdefault("urls", []).append(url) or FakeResp())
+sys.modules["requests"] = fake
+os.environ.pop("EXN_DISCOVERY_BASE_URL", None)
+D2 = O.diagnose()
+check("a well-formed key pair loads, checked against its own public half",
+      D2["private_key"]["loads"] is True and D2["private_key"]["shape"] == "hex128", D2["private_key"])
+check("every candidate Gateway host is probed and its status recorded",
+      [c["status"] for c in D2["candidates"]] == [401, 401] and len(called["urls"]) == 2,
+      D2["candidates"])
+check("the venue's own error code and words are carried through",
+      D2["candidates"][0]["code"] == "1001"
+      and "AUTH_INVALID_SIGNATURE" in D2["candidates"][0]["detail"], D2["candidates"][0])
+check("the clock offset the gateway sees is reported, not assumed",
+      isinstance(D2["clock_offset_s"], float), D2["clock_offset_s"])
+check("a 401 verdict names the three things it can actually mean",
+      "401" in D2["verdict"] and "rotated" in D2["verdict"] and "EXN_DISCOVERY_BASE_URL" in D2["verdict"],
+      D2["verdict"])
+check("no key material ever leaves the diagnostic",
+      "exnsk-abcdef" not in str(D2) and raw.hex() not in str(D2), "leak")
+sys.modules.pop("requests", None)
+
 print("the helper the chart asks through")
 _M = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "main.py")).read()
 check("the terminal's history is Exness market data, not a third-party chart feed",

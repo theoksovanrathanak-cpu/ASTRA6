@@ -6058,6 +6058,21 @@ def get_orderflow():
                 "windows": {}, "source": "Exness Trading API · ticks"}
 
 
+@app.get("/api/orderflow/diagnose")
+def orderflow_diagnose():
+    """Why the venue answers the way it does: setting shapes and per-host status codes.
+
+    Public on purpose - it carries no key material, no account number and no headers, only
+    whether each setting is present and well formed and what each Gateway host replied.
+    A 401 at discovery is otherwise indistinguishable from the outside.
+    """
+    try:
+        import orderflow as OF
+        return OF.diagnose()
+    except Exception as e:
+        return {"verdict": "diagnose failed: " + str(e)[:120]}
+
+
 @app.get("/api/orderflow/state")
 def get_orderflow_state(request: Request):
     """Owner-only diagnostics: is the socket up, and what shape do the frames have?"""
@@ -6162,7 +6177,7 @@ def _tape_payload(tf, step, bars, ratio, stack, minutes, sym="auto") -> dict:
             "kind": "venue_candles",
             "source": _hist.get("source"),
             "note": ("venue OHLC to the left of the counted tape - no quote counts"
-                     if _hist.get("merged") else (_hist.get("reason") or "")),
+                     if _hist.get("merged") else (_hist.get("reason") or "")[:200]),
         }
     except Exception as _h:
         print("history:", str(_h)[:100])
