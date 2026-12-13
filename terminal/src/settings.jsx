@@ -19,7 +19,7 @@ export const DEFAULTS = {
   vaPct: 0.7,
   cvdRebase: false,
   volume: true,
-  split: 0.48,
+  split: 0.62,          // chart-first: the candles own the surface, the tape sits under them
   grid: true,
   candles: 'mint',
   pocLines: true,

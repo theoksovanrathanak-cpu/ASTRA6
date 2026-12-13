@@ -14,6 +14,7 @@ import Price from './price.jsx';
 import Footprint, { MODES, MODE_HINT } from './chart.jsx';
 import { Sidebar, Cvd, DeltaHist, Profile, screenProfile, valueArea } from './analytics.jsx';
 import Menu, { useOwner } from './menu.jsx';
+import Chat from './chat.jsx';
 import Settings, { usePrefs } from './settings.jsx';
 import { useDrawings, TOOLS } from './drawings.jsx';
 import './styles.css';
@@ -140,6 +141,7 @@ function App() {
   const [q, setQ] = useState({ tf: 60, step: 0.05, bars: 90, ratio: 3.0, stack: 3, minutes: 240, sym: 'auto' });
   const [prefs, setPrefs] = usePrefs();
   const [menu, setMenu] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
   const [settings, setSettings] = useState(false);
   const [full, setFull] = useState('');            // '' | 'price' | 'footprint'
   const [tab, setTab] = useState('price');         // mobile only
@@ -268,6 +270,8 @@ function App() {
     <div className="dx" data-tab={tab}>
       <header className="nav">
         <button className="mbtn" aria-label="Menu" onClick={() => setMenu(true)}><i /><i /><i /></button>
+        <button className="askbtn" aria-label="Desk chat" title="Ask the desk: price, signal, order flow"
+          onClick={() => setChatOpen(true)}>ask</button>
         <div className="brand">
           <div className="mk"><i /></div>
           <div><b>DESENTO</b><span>Order Flow Terminal</span></div>
@@ -418,19 +422,6 @@ function App() {
               style={full === 'price' ? null : { flex: '0 0 ' + (split * 100).toFixed(2) + '%' }}>
               <div className="p-head">
                 Price · {data?.symbol || 'XAUUSD'} · {TF.find(([v]) => v === q.tf)?.[1] || q.tf}
-                <span className="ohlc">
-                  {ohlc ? (
-                    <>
-                      <span className="m">{new Date(ohlc.t0 * 1000).toISOString().slice(11, 19)}</span>
-                      <span><em>O</em> {n2(ohlc.open, d)}</span>
-                      <span><em>H</em> {n2(ohlc.high, d)}</span>
-                      <span><em>L</em> {n2(ohlc.low, d)}</span>
-                      <span><em>C</em> {n2(ohlc.close, d)}</span>
-                      <span className={ohlc.delta >= 0 ? 'g' : 'r'}><em>Δ</em> {ohlc.delta > 0 ? '+' : ''}{n0(ohlc.delta)}</span>
-                      <span><em>V</em> {n0(ohlc.volume)}</span>
-                    </>
-                  ) : <span className="m">no candle</span>}
-                </span>
                 <span className="r">
                   <span className="toolpop">
                     <button className={'tiny' + (tool ? ' on' : '')} onClick={() => setToolOpen((v) => !v)}>
@@ -476,6 +467,23 @@ function App() {
                   {tool === 'erase' ? ' over a drawing' : ''} · Esc to cancel
                 </div>
               ) : null}
+              <div className="chartbox">
+                <div className="chartlegend">
+                  <span className="ohlc">
+                    <span className="lg-sym">{data?.symbol || 'XAUUSD'} · {TF.find(([v]) => v === q.tf)?.[1] || q.tf}</span>
+                    {ohlc ? (
+                      <>
+                        <span className="m">{new Date(ohlc.t0 * 1000).toISOString().slice(11, 19)}</span>
+                        <span><em>O</em> {n2(ohlc.open, d)}</span>
+                        <span><em>H</em> {n2(ohlc.high, d)}</span>
+                        <span><em>L</em> {n2(ohlc.low, d)}</span>
+                        <span><em>C</em> {n2(ohlc.close, d)}</span>
+                        <span className={ohlc.delta >= 0 ? 'g' : 'r'}><em>Δ</em> {ohlc.delta > 0 ? '+' : ''}{n0(ohlc.delta)}</span>
+                        <span><em>V</em> {n0(ohlc.volume)}</span>
+                      </>
+                    ) : <span className="m">no candle</span>}
+                  </span>
+                </div>
               <Price bars={bars} view={view} decimals={d} feed={f} hover={hover}
                 onHover={setHover} onPan={onPan} onZoom={onZoom} showVolume={prefs.volume}
                 grid={prefs.grid} scheme={prefs.candles}
@@ -483,6 +491,7 @@ function App() {
                 drawings={marks.list} tool={tool}
                 onCreate={(dr) => { marks.add(dr); setTool(''); }}
                 onErase={(id) => marks.remove(id)} />
+              </div>
             </section>
           ) : null}
 
@@ -574,9 +583,12 @@ function App() {
         <button className={tab === 'footprint' ? 'on' : ''} onClick={() => setTab('footprint')}><Icon name="layers" />Footprint</button>
         <button className={tab === 'delta' ? 'on' : ''} onClick={() => setTab('delta')}><Icon name="chart" />Delta</button>
         <button className={tab === 'profile' ? 'on' : ''} onClick={() => setTab('profile')}><Icon name="profile" />Profile</button>
+        <button onClick={() => setChatOpen(true)}><Icon name="chart" />Ask</button>
         <button onClick={() => setMenu(true)}><Icon name="menu" />Menu</button>
       </nav>
 
+      <Chat open={chatOpen} onClose={() => setChatOpen(false)} sym={q.sym}
+        owner={!!(me && me.owner)} />
       <Menu open={menu} onClose={() => setMenu(false)} me={me} refreshOwner={refreshOwner}
         price={lastPx}
         sym={q.sym} onSym={(v) => set('sym', v)} />

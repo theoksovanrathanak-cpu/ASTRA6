@@ -90,8 +90,9 @@ const tap = (sel, label) => {
 };
 
 setTimeout(() => {
-  ok('the phone gets the bottom navigation, five destinations',
-    d.querySelectorAll('.bnav button').length === 5);
+  ok('the phone gets the bottom navigation, one tap to every pane and to the desk',
+    d.querySelectorAll('.bnav button').length === 6
+    && /Ask/.test(d.querySelector('.bnav').textContent));
   ok('it opens on the price chart', !!d.querySelector('.pricepanel') && !d.querySelector('.footprintpanel'));
   ok('no analytics column is squeezed onto the phone', !d.querySelector('.side'));
   ok('the price chart fills the screen height', !!d.querySelector('.pricepanel canvas'));

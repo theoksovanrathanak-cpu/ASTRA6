@@ -6308,6 +6308,68 @@ async def push_test(request: Request):
             "error": None if sent else "push_service_rejected"}
 
 
+@app.post("/api/chat")
+async def chat_answer(request: Request):
+    """The desk chat: one question in, an answer built only from what the engine measured.
+
+    Nothing here is generated. The quote is the same quote the header shows, the signal is
+    the row /api/signals would return, and the order-flow read is one tape frame with the
+    default settings. If a piece is missing, chat.py says so instead of filling it in.
+    """
+    try:
+        import chat as CHAT
+    except Exception as e:
+        return {"ok": False, "error": "chat module missing: %s" % str(e)[:80]}
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    text = str((body or {}).get("text") or "")[:400]
+    want = str((body or {}).get("sym") or "").upper()
+    ctx = {"owner": False, "signals": [], "flow": {}}
+    try:
+        import orderflow as OF
+        sym = want if want and want != "AUTO" else OF.auto_symbol()
+        ctx["symbol"] = sym
+        px, age = OF.feed_for(sym)
+        st = OF.snapshot(sym)
+        q = dict(OF.quote(sym) or {})
+        q["price"] = px
+        q["age"] = round(age, 1) if age is not None else q.get("age")
+        q["stale"] = bool(age is None or age > 60)
+        q["connected"] = bool(st.get("connected"))
+        ctx["quote"] = q
+        frame = _tape_payload(60, 0.05, 90, 3.0, 3, 240, sym)
+        bars = frame.get("bars") or []
+        marks = sum(len((b or {}).get("marks") or []) for b in (frame.get("imbalance") or {}).get("bars") or [])
+        stack = sum(len((b or {}).get("stacks") or []) for b in (frame.get("imbalance") or {}).get("bars") or [])
+        ctx["flow"] = {
+            "status": "ok" if bars else "empty",
+            "delta": (frame.get("session") or {}).get("delta"),
+            "candles": len(bars),
+            "imbalance": {"marks": marks, "stacked": stack},
+            "absorption": frame.get("absorption") or [],
+            "profile": frame.get("profile") or {},
+            "quality": frame.get("quality") or {},
+        }
+    except Exception as e:
+        print("chat ctx:", str(e)[:100])
+        ctx.setdefault("symbol", want or "XAUUSD")
+        ctx["quote"] = {"connected": False, "price": None, "error": str(e)[:80]}
+    try:
+        import owner as OWNER
+        rows = OWNER._read("signals.json", [])
+        if isinstance(rows, list):
+            rows.sort(key=lambda r: r.get("at") or 0, reverse=True)
+            ctx["signals"] = rows[:1]
+        ctx["owner"] = bool(OWNER.read_session(request) == OWNER.OWNER_EMAIL)
+    except Exception as e:
+        print("chat owner:", str(e)[:80])
+    out = CHAT.answer(text, ctx)
+    out["symbol"] = ctx.get("symbol")
+    return out
+
+
 @app.get("/api/calendar")
 def get_calendar(days: int = 10):
     """Just the economic calendar: High/Medium impact events, soonest first."""

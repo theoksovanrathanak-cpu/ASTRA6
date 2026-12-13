@@ -163,6 +163,15 @@ function boot(payload, opts) {
         posts[posts.length - 1])] : [];
       return { ok: true, status: 200, json: async () => ({ signals: posted.length ? posted : ((opts && opts.signals) || []) }) };
     }
+    if (u.indexOf('/api/chat') === 0 && method === 'POST') {
+      const body = JSON.parse((init && init.body) || '{}');
+      window.__asks = window.__asks || [];
+      window.__asks.push(body);
+      const rep = (opts && opts.chatreply) ? opts.chatreply(body) : {
+        ok: true, intent: 'price', tone: 'ok', chips: ['price', 'signal'],
+        reply: 'XAUUSD 3,571.32 · bid 3,571.27 / ask 3,571.37 · 0.4 s old' };
+      return { ok: true, status: 200, json: async () => rep };
+    }
     if (u.indexOf('/api/push/status') === 0) {
       return { ok: true, status: 200, json: async () => ((opts && opts.push) || { ready: true, subscribers: 2 }) };
     }
@@ -515,9 +524,66 @@ setTimeout(() => {
                                     /A BUY stop sits below the entry/.test(t8), t8.slice(-160));
                                   ok('the signal form did not post anything it knew was wrong',
                                     (w8.__posts || []).length === 0);
-                                  console.log('');
-                                  console.log(pass + ' passed, ' + fail + ' failed' + (fail ? '' : ' — TERMINAL SMOKE PASSED'));
-                                  process.exit(fail ? 1 : 0);
+                                  const wc = boot(frame, { owner: true, chatreply: (b) => (b.text.indexOf('buy') === 0
+                                    ? { ok: true, intent: 'draft', tone: 'ok', can_publish: true, chips: [],
+                                      reply: 'BUY XAUUSD · entry 3,571.00 · stop 3,568.00',
+                                      draft: { side: 'BUY', entry: 3571, sl: 3568, tp1: null, tp2: null, tp3: null } }
+                                    : { ok: true, intent: 'price', tone: 'ok', chips: ['price', 'signal'],
+                                      reply: 'XAUUSD 3,571.32 · bid 3,571.27 / ask 3,571.37 · 0.4 s old' }) });
+                                  setTimeout(() => {
+                                    click(wc, '.askbtn');
+                                    setTimeout(() => {
+                                      const box = wc.document.querySelector('.chat');
+                                      ok('the desk chat opens from the header', !!box);
+                                      const t0 = (box || {}).textContent || '';
+                                      ok('it says what it will answer and what it will not',
+                                        /the last signal, or the order flow/.test(t0)
+                                        && /will not invent a number/.test(t0), t0.slice(0, 160));
+                                      ok('it offers the questions as chips',
+                                        !!wc.document.querySelector('.chat .chip'));
+                                      ok('the input starts empty and the send button is off',
+                                        wc.document.querySelector('.chat-in input').value === ''
+                                        && wc.document.querySelector('.chat-in button').disabled);
+                                      click(wc, '.chat .chip');
+                                      setTimeout(() => {
+                                        const asks = wc.__asks || [];
+                                        ok('a chip asks the server, not the page', asks.length === 1
+                                          && asks[0].text === 'price', asks);
+                                        const bubbles = Array.from(wc.document.querySelectorAll('.bubble'))
+                                          .map((b) => b.textContent).join(' | ');
+                                        ok('the answer shows the quote the server sent, not a guess',
+                                          /3,571\.32/.test(bubbles) && /bid 3,571\.27/.test(bubbles), bubbles);
+
+                                        const inp = wc.document.querySelector('.chat-in input');
+                                        const dsc = Object.getOwnPropertyDescriptor(wc.HTMLInputElement.prototype, 'value');
+                                        dsc.set.call(inp, 'buy 3571 stop 3568');
+                                        inp.dispatchEvent(new wc.Event('input', { bubbles: true }));
+                                        setTimeout(() => {
+                                          wc.document.querySelector('.chat-in')
+                                            .dispatchEvent(new wc.Event('submit', { bubbles: true, cancelable: true }));
+                                          setTimeout(() => {
+                                            const pubs = wc.document.querySelectorAll('.chat .pub');
+                                            ok('a trade written in chat comes back with one button to publish it',
+                                              pubs.length === 1, pubs.length);
+                                            ok('and the reply reads the trade back with its entry',
+                                              /entry 3,571\.00/.test((wc.document.querySelector('.chat') || {}).textContent || ''));
+                                            if (pubs[0]) click(wc, '.chat .pub');
+                                            setTimeout(() => {
+                                              const sent = (wc.__posts || [])[0];
+                                              ok('publishing from chat uses the same endpoint as the drawer',
+                                                !!sent && sent.side === 'BUY' && sent.entry === 3571 && sent.sl === 3568, sent);
+                                              const after = (wc.document.querySelector('.chat') || {}).textContent || '';
+                                              ok('and the chat says how many phones it reached',
+                                                /went to 2 phones/.test(after), after.slice(-160));
+                                              console.log('');
+                                              console.log(pass + ' passed, ' + fail + ' failed' + (fail ? '' : ' — TERMINAL SMOKE PASSED'));
+                                              process.exit(fail ? 1 : 0);
+                                            }, 150);
+                                          }, 150);
+                                        }, 140);
+                                      }, 150);
+                                    }, 160);
+                                  }, 200);
                                 }, 140);
                               }, 150);
                             }, 160);
