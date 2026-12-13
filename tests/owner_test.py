@@ -414,9 +414,13 @@ check("the frame carries candles, cvd, profile and the four analyses",
                                   "exhaustion", "aggressive", "divergence", "imbalance")))
 check("it names the workspace product and symbol",
       "symbol" in _payload and "settings" in _payload)
-check("with no broker configured it still answers, and claims no volume",
-      _payload["feed"]["status"] == "not_configured" and _payload["bars"] == []
+check("with no broker configured the counted tape stays empty",
+      _payload["feed"]["status"] == "not_configured"
+      and all(b.get("hist") for b in _payload["bars"])
       and _payload["provenance"]["label"] == "estimated")
+check("and any candle it does show is venue history, never a counted level",
+      all(b.get("levels") == [] and b.get("buy") == 0 and b.get("sell") == 0
+          for b in _payload["bars"]))
 check("the archive is reported honestly when it is empty",
       _payload["archive"]["ticks"] == 0 and _payload["archive"]["persistent"] is True)
 check("asking for a frame is enough to wake the feed, no separate warm-up call",

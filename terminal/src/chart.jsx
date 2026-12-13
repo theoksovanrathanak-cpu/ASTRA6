@@ -547,6 +547,16 @@ function draw(x, W, H, data, g, o, hover) {
   x.textBaseline = 'middle';
   g.view.forEach((b, ci) => {
     const bx = PAD_L + ci * g.barW;
+    if (b.hist) {
+      // a venue candle carries no bids and asks, so there is no delta to print. The
+      // column is tinted and named rather than left looking broken.
+      x.fillStyle = 'rgba(101,152,232,0.06)';
+      x.fillRect(bx, y0, g.barW - 1, AXIS_H ? (H - HEAD_H - AXIS_H) : 0);
+      x.fillStyle = 'rgba(101,152,232,0.55)';
+      x.font = '600 8px ui-monospace,SFMono-Regular,Menlo,monospace';
+      if (x.measureText('hist').width <= g.barW - 6) x.fillText('hist', bx + (g.barW - 1) / 2, y0 - 8);
+      return;
+    }
     x.fillStyle = b.delta === 0 ? '#273243' : b.delta > 0 ? '#20C997' : '#F06470';
     x.font = '600 9.5px ui-monospace,SFMono-Regular,Menlo,monospace';
     const label = (b.delta >= 0 ? '+' : '') + fmtV(b.delta, fmt === 'hidden' ? 'plain' : fmt);

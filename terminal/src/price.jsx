@@ -348,6 +348,9 @@ export function draw(x, W, H, bars, view, d, feed, hover, showVolume, grid, sc, 
   // candles
   const cw = Math.max(1, barW * 0.68);
   vis.forEach((b, i) => {
+    // a candle the venue lent us has no quote counts behind it, so it is drawn lighter:
+    // the tape's own candles are the only ones the footprint can price
+    x.globalAlpha = b.hist ? 0.55 : 1;
     const cx = 4 + i * barW + barW / 2;
     const up = b.close >= b.open;
     const col = up ? sc.up : sc.down;
@@ -357,12 +360,37 @@ export function draw(x, W, H, bars, view, d, feed, hover, showVolume, grid, sc, 
     x.beginPath(); x.moveTo(Math.round(cx) + 0.5, yH); x.lineTo(Math.round(cx) + 0.5, yL); x.stroke();
     const yo = yOf(b.open), yc = yOf(b.close);
     const yT = Math.min(yo, yc), hh = Math.max(1, Math.abs(yc - yo));
-    x.fillStyle = up ? sc.up : sc.down;
-    x.fillRect(Math.round(cx - cw / 2), Math.round(yT), Math.round(cw), Math.round(hh));
-    x.strokeStyle = up ? sc.upHot : sc.downHot;
-    if (hh < 3) { x.fillRect(Math.round(cx - cw / 2), Math.round(yT), Math.round(cw), 2); }
-    else x.strokeRect(Math.round(cx - cw / 2) + 0.5, Math.round(yT) + 0.5, Math.round(cw) - 1, Math.round(hh) - 1);
+    if (b.hist) {
+      // hollow: a candle the venue lent us is drawn as an outline, never as a filled
+      // body, so a counted tape candle and a borrowed one cannot be mistaken at a glance
+      x.strokeStyle = up ? sc.up : sc.down;
+      x.lineWidth = 1;
+      x.strokeRect(Math.round(cx - cw / 2) + 0.5, Math.round(yT) + 0.5,
+        Math.round(cw) - 1, Math.max(1, Math.round(hh)));
+    } else {
+      x.fillStyle = up ? sc.up : sc.down;
+      x.fillRect(Math.round(cx - cw / 2), Math.round(yT), Math.round(cw), Math.round(hh));
+      x.strokeStyle = up ? sc.upHot : sc.downHot;
+      if (hh < 3) { x.fillRect(Math.round(cx - cw / 2), Math.round(yT), Math.round(cw), 2); }
+      else x.strokeRect(Math.round(cx - cw / 2) + 0.5, Math.round(yT) + 0.5, Math.round(cw) - 1, Math.round(hh) - 1);
+    }
+    x.globalAlpha = 1;
   });
+
+  // where the venue's history stops and the counted tape starts
+  const joinAt = vis.findIndex((b) => !b.hist);
+  if (joinAt > 0) {
+    const jx = 4 + joinAt * barW;
+    x.strokeStyle = 'rgba(101,152,232,0.55)';
+    x.setLineDash([3, 3]);
+    x.beginPath(); x.moveTo(Math.round(jx) + 0.5, top); x.lineTo(Math.round(jx) + 0.5, bottom);
+    x.stroke();
+    x.setLineDash([]);
+    x.fillStyle = 'rgba(101,152,232,0.9)';
+    x.font = '600 8px ' + MONO;
+    x.textAlign = 'left';
+    x.fillText('venue history · no quote counts', jx + 4, bottom - 4);
+  }
 
   // volume bubbles at the pivots: the same counted quotes as the band label, sized against
   // the 20-bar mean so a heavy swing reads at a glance

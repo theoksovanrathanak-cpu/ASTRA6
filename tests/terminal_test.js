@@ -104,18 +104,35 @@ function boot(payload, opts) {
   window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {} });
 
   const OPEN_AT = Math.floor(Date.UTC(2026, 8, 27, 22, 5) / 1000);
-  const wire = (opts && opts.closed)
-    ? Object.assign({}, payload, {
-      bars: [], cvd: [], points: 0,
-      imbalance: { ratio: 3, stacked: 3, bars: [] },
-      absorption: [], exhaustion: [], aggressive: [], divergence: [], profile: {},
-      feed: Object.assign({}, payload.feed, { status: 'closed', connected: false, price: null,
-        bid: null, ask: null, age: null, stale: true }),
-      market: { open: false, reason: 'weekend', opens_at: OPEN_AT,
-        detail: 'Gold opens Sunday 22:05 UTC.' },
-      archive: { ticks: 0, first_ts: null, last_ts: null, persistent: false, durable: false, kept_days: 4 },
+  const shutWire = Object.assign({}, payload, {
+    bars: [], cvd: [], points: 0, history: { bars: 0 },
+    imbalance: { ratio: 3, stacked: 3, bars: [] },
+    absorption: [], exhaustion: [], aggressive: [], divergence: [], profile: {},
+    feed: Object.assign({}, payload.feed, { status: 'closed', connected: false, price: null,
+      bid: null, ask: null, age: null, stale: true }),
+    market: { open: false, reason: 'weekend', opens_at: OPEN_AT,
+      detail: 'Gold opens Sunday 22:05 UTC.' },
+    archive: { ticks: 0, first_ts: null, last_ts: null, persistent: false, durable: false, kept_days: 4 },
+  });
+  const base = (opts && opts.closed) ? shutWire : payload;
+  const HIST = ((base.bars && base.bars.length) ? [0, 1, 2, 3] : []).map((k) => {
+    const t0 = base.bars[0].t0 - (4 - k) * 60;
+    const px = 3570 + k * 0.2;
+    return { t0, t1: t0 + 60, open: px, high: px + 0.4, low: px - 0.3, close: px + 0.1,
+      buy: 0, sell: 0, flat: 0, ticks: 0, delta: 0, volume: 12 + k, levels: [],
+      estimated: false, hist: true, vol_src: 'venue' };
+  });
+  const wire = (opts && opts.hist)
+    ? Object.assign({}, base, {
+      bars: HIST.concat(base.bars),
+      cvd: HIST.map(() => 0).concat(base.cvd),
+      history: { bars: 4, kind: 'venue_candles', note: 'venue OHLC to the left of the counted tape' },
+      feed: (opts && opts.noquote)
+        ? Object.assign({}, base.feed, { price: null, bid: null, ask: null, age: null,
+          connected: false, status: 'quiet', stale: true })
+        : base.feed,
     })
-    : payload;
+    : base;
 
   window.__ws = null;
   window.WebSocket = class {
@@ -538,6 +555,28 @@ setTimeout(() => {
                                     /A BUY stop sits below the entry/.test(t8), t8.slice(-160));
                                   ok('the signal form did not post anything it knew was wrong',
                                     (w8.__posts || []).length === 0);
+                                  const wh = boot(frame, { hist: true });
+                                  setTimeout(() => {
+                                    const pv = wh.document.body.textContent || '';
+                                    const wq = boot(frame, { hist: true, noquote: true });
+                                    setTimeout(() => {
+                                      ok('a dead feed never lets a stale close pass as the live price',
+                                        /last close/.test(wq.document.body.textContent || ''),
+                                        (wq.document.querySelector('.nav') || {}).textContent);
+                                    }, 200);
+                                    ok('the footer says how much of the chart is venue history',
+                                      /4 venue candles \(no quote counts\)/.test(pv), pv.slice(-160));
+                                    const rec = (wh.document.querySelector('.pricepanel canvas') || {}).__rec || [];
+                                    const txt = rec.filter((c) => c[0] === 'fillText').map((c) => String(c[1]));
+                                    ok('the chart marks where history stops and the counted tape starts',
+                                      txt.some((t) => /venue history/.test(t)), txt.slice(0, 12));
+                                    const foot = (wh.document.querySelector('.footprintpanel canvas') || {}).__rec || [];
+                                    const ftxt = foot.filter((c) => c[0] === 'fillText').map((c) => String(c[1]));
+                                    ok('the footprint names a venue column instead of printing a fake delta',
+                                      ftxt.includes('hist'), ftxt.slice(0, 14));
+                                    ok('and the venue columns print no delta at all',
+                                      !ftxt.some((t) => /^\+0$/.test(t)));
+                                  }, 220);
                                   const wm = boot(frame, { closed: true });
                                   setTimeout(() => {
                                     const pane = (wm.document.querySelector('.pricepanel') || {}).textContent || '';

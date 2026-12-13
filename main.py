@@ -6087,6 +6087,42 @@ def _tape_args(tf, step, bars, ratio, stack, minutes):
     return tf, step, bars, ratio, stack, minutes
 
 
+def _venue_candles(sym, gran, count):
+    """Candles from the site's own history chain, with the source it came from."""
+    s = str(sym or "").upper()
+    if s.startswith("BTC"):
+        bt, _px = fetch_btc_candles(gran, count)
+        return (bt or []), "xaus.com / Coinbase BTC OHLCV"
+    res = fetch_candles(gran, count)
+    if not res:
+        return [], ""
+    rows = res[0] if isinstance(res, tuple) else res
+    try:
+        src = last_candle_source(gran)
+    except Exception:
+        src = "venue OHLCV"
+    return (rows or []), src
+
+
+def _with_history(live, sym, tf, want, now, feed):
+    """Put venue history to the left of the counted tape, or leave the tape alone."""
+    live = list(live or [])
+    try:
+        int(tf)
+    except (TypeError, ValueError):
+        return live, 0
+    if int(tf) not in (60, 120, 180, 300, 600, 900, 1800, 3600, 7200, 14400, 86400):
+        return live, 0                      # sub-minute frames have no venue history
+    need = max(0, int(want) - len(live))
+    if need < 2:
+        return live, 0
+    import backfill as BF
+    first = live[0]["t0"] if live else None
+    got = BF.history(sym, tf, need, _venue_candles, before=first, now=now)
+    bars, n = BF.merge(live, got.get("bars") or [])
+    return bars, n
+
+
 def _tape_payload(tf, step, bars, ratio, stack, minutes, sym="auto") -> dict:
     """One frame of the terminal, computed at most once a second for the same settings."""
     import orderflow as OF
@@ -6117,6 +6153,25 @@ def _tape_payload(tf, step, bars, ratio, stack, minutes, sym="auto") -> dict:
     snap = TP.snapshot(pts, tf=tf, step=step, bars=bars, ratio=ratio, stack=stack,
                        profile_minutes=minutes, session_delta=sess_delta,
                        session_quotes=sess_quotes)
+    # the tape only knows what it counted since this process started: after a restart it
+    # is empty, and a chart with no candles is unusable even when the venue is closed.
+    # Ask the venue for real OHLC and put it to the LEFT of the counted tape. Those bars
+    # are marked `hist`: they have no quote counts and no bid/ask split, so the footprint
+    # shows them as columns it cannot price, and nothing calls them order flow.
+    try:
+        snap["bars"], _hist_n = _with_history(snap.get("bars") or [], sym, tf, bars, now,
+                                              snap.get("feed") or {})
+        if _hist_n:
+            snap["history"] = {
+                "bars": _hist_n,
+                "kind": "venue_candles",
+                "note": "venue OHLC to the left of the counted tape - no quote counts",
+            }
+        else:
+            snap["history"] = {"bars": 0, "kind": "venue_candles", "note": ""}
+    except Exception as _h:
+        print("history:", str(_h)[:100])
+        snap["history"] = {"bars": 0, "kind": "venue_candles", "note": ""}
     st = OF.snapshot(sym)
     arc = OF.archive_status()
     px, age = OF.feed_for(sym)

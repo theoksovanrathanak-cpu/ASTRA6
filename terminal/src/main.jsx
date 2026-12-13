@@ -310,6 +310,12 @@ function App() {
           <div className="px">
             <span className="sym">{data?.symbol || 'XAUUSD'}</span>
             <span className="last">{lastPx != null ? n2(lastPx, d) : '—'}</span>
+            {f.price == null && lastPx != null ? (
+              <span className="last-tag"
+                title="The feed is not printing a live quote. This is the close of the last candle on the chart, kept so the scale is readable.">
+                last close
+              </span>
+            ) : null}
             {chg != null ? (
               <span className="chg" style={{ color: chg >= 0 ? 'var(--bull)' : 'var(--bear)' }}
                 title="Change since the first candle on screen">
@@ -471,6 +477,9 @@ function App() {
                 <div className="chartlegend">
                   <span className="ohlc">
                     <span className="lg-sym">{data?.symbol || 'XAUUSD'} · {TF.find(([v]) => v === q.tf)?.[1] || q.tf}</span>
+                    {f.price == null ? (
+                      <span className="lg-tag">{data?.market?.open === false ? 'closed' : 'no live quote'}</span>
+                    ) : null}
                     {ohlc ? (
                       <>
                         <span className="m">{new Date(ohlc.t0 * 1000).toISOString().slice(11, 19)}</span>
@@ -574,6 +583,14 @@ function App() {
         <span>{link.mode === 'ws' ? 'websocket' : 'http polling'} · {link.state}</span>
         <span className="vsep" />
         <span>{data?.archive?.ticks ?? 0} quotes archived</span>
+        {data?.history?.bars ? (
+          <>
+            <span className="vsep" />
+            <span title="Venue OHLC older than the counted tape: real prices, no quote counts">
+              +{data.history.bars} venue candles (no quote counts)
+            </span>
+          </>
+        ) : null}
         <span style={{ flex: 1 }} />
         <span className="m">every volume here is counted quotes, not reported traded volume</span>
       </footer>
