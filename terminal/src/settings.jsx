@@ -24,6 +24,14 @@ export const DEFAULTS = {
   candles: 'mint',
   pocLines: true,
   marks: true,
+  // the candle overlay, ported from the Institutional Liquidity Footprint indicator
+  liq: true,
+  liqLen: 5,
+  liqAtr: 0.12,
+  liqZones: 12,
+  liqBubbles: true,
+  liqPanel: true,
+  liqBubble: 1.5,
 };
 
 const clamp = (v, lo, hi, dflt) => {
@@ -51,6 +59,13 @@ function read() {
       candles: s.candles === 'classic' ? 'classic' : 'mint',
       pocLines: s.pocLines !== false,
       marks: s.marks !== false,
+      liq: s.liq !== false,
+      liqLen: clamp(s.liqLen, 2, 20, 5),
+      liqAtr: clamp(s.liqAtr, 0.02, 1, 0.12),
+      liqZones: clamp(s.liqZones, 2, 30, 12),
+      liqBubbles: s.liqBubbles !== false,
+      liqPanel: s.liqPanel !== false,
+      liqBubble: clamp(s.liqBubble, 1, 5, 1.5),
     };
   } catch (e) { return { ...DEFAULTS }; }
 }
@@ -161,6 +176,47 @@ export default function Settings({ open, onClose, prefs, set, quality, feed, lin
               <button className={prefs.rowH === 18 ? 'on' : ''} onClick={() => set({ rowH: 18 })}>Comfortable</button>
             </div>
           </Line>
+        </div>
+
+        <div className="sgrp">
+          <div className="sgrp-h">Candle indicator</div>
+          <Line k="Liquidity footprints" hint="confirmed pivots, an ATR band and a volume bubble at each">
+            <div className="seg">
+              <button className={prefs.liq !== false ? 'on' : ''} onClick={() => set({ liq: true })}>Shown</button>
+              <button className={prefs.liq === false ? 'on' : ''} onClick={() => set({ liq: false })}>Hidden</button>
+            </div>
+          </Line>
+          <Line k="Pivot length" hint="bars tested either side of a swing">
+            <select value={prefs.liqLen} onChange={(e) => set({ liqLen: Number(e.target.value) })}>
+              {[3, 4, 5, 6, 8, 10, 14].map((v) => <option key={v} value={v}>{v}</option>)}
+            </select>
+          </Line>
+          <Line k="Zone thickness" hint={'half-height · ATR × ' + Number(prefs.liqAtr).toFixed(2)}>
+            <input type="range" min="0.04" max="0.4" step="0.02" value={prefs.liqAtr}
+              onChange={(e) => set({ liqAtr: Number(e.target.value) })} style={{ width: 110 }} />
+          </Line>
+          <Line k="Zones kept" hint="the newest few, then the oldest drop off">
+            <select value={prefs.liqZones} onChange={(e) => set({ liqZones: Number(e.target.value) })}>
+              {[6, 12, 20, 30].map((v) => <option key={v} value={v}>{v}</option>)}
+            </select>
+          </Line>
+          <Line k="Volume bubbles" hint="sized against the 20-bar mean">
+            <div className="seg">
+              <button className={prefs.liqBubbles !== false ? 'on' : ''} onClick={() => set({ liqBubbles: true })}>Shown</button>
+              <button className={prefs.liqBubbles === false ? 'on' : ''} onClick={() => set({ liqBubbles: false })}>Hidden</button>
+            </div>
+          </Line>
+          <Line k="Pressure panel" hint="BUY / SELL share of the candles on screen">
+            <div className="seg">
+              <button className={prefs.liqPanel !== false ? 'on' : ''} onClick={() => set({ liqPanel: true })}>Shown</button>
+              <button className={prefs.liqPanel === false ? 'on' : ''} onClick={() => set({ liqPanel: false })}>Hidden</button>
+            </div>
+          </Line>
+          <div className="mnote" style={{ padding: '0 14px 8px' }}>
+            A pivot is only drawn once {prefs.liqLen} bars exist to its right, so the newest
+            candles never paint a zone that could still change. The share is counted quotes
+            split by the tick rule — estimated, not traded size.
+          </div>
         </div>
 
         <div className="sgrp">

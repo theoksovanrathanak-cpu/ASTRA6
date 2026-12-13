@@ -11,6 +11,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { T, wash, MONO } from './theme.js';
+import { computeLiquidity, fmtVol } from './liquidity.js';
 
 const AXIS = 76;          // price gutter, the same width the footprint reserves
 const TIME = 18;          // time axis
@@ -18,13 +19,13 @@ const VOL_H = 44;         // volume histogram
 const PAD_T = 10;
 const MARK = '#6598E8';   // drawings, the same blue the value area uses
 
-const SCHEMES = {
+export const SCHEMES = {
   mint: { up: '#20C997', upHot: '#2CE6A5', down: '#F06470', downHot: '#FF6575' },
   classic: { up: '#26A69A', upHot: '#3DBDB0', down: '#EF5350', downHot: '#FF6E6B' },
 };
 
 export default function Price({ bars, view, decimals = 2, feed, hover, onHover, onPan, onZoom,
-  showVolume, grid = true, scheme = 'mint', drawings = [], tool = '', onCreate, onErase }) {
+  showVolume, grid = true, scheme = 'mint', drawings = [], tool = '', onCreate, onErase, liq }) {
   const box = useRef(null);
   const cvs = useRef(null);
   const [size, setSize] = useState({ w: 900, h: 240 });
@@ -69,6 +70,14 @@ export default function Price({ bars, view, decimals = 2, feed, hover, onHover, 
     };
   }, [bars, view, size, showVolume]);
 
+  /* the overlay the candle chart carries: confirmed pivots, their ATR bands and bubbles.
+     Computed off the full bar series, never off the visible slice, so panning does not move
+     a pivot and zooming does not invent one. */
+  const liquidity = useMemo(() => {
+    if (!liq || liq.liq === false) return null;
+    return computeLiquidity(bars || [], liq);
+  }, [bars, liq]);
+
   const marks = useMemo(() => {
     if (!G) return [];
     return (drawings || []).map((d) => ({
@@ -92,8 +101,8 @@ export default function Price({ bars, view, decimals = 2, feed, hover, onHover, 
     const x = c.getContext('2d');
     x.setTransform(dpr, 0, 0, dpr, 0, 0);
     draw(x, size.w, size.h, bars, view, decimals, feed || {}, hover, showVolume,
-      grid !== false, SCHEMES[scheme] || SCHEMES.mint, marks, pending, dpr);
-  }, [size, bars, view, decimals, feed, hover, showVolume, grid, scheme, marks, pending]);
+      grid !== false, SCHEMES[scheme] || SCHEMES.mint, marks, pending, liquidity);
+  }, [size, bars, view, decimals, feed, hover, showVolume, grid, scheme, marks, pending, liquidity]);
 
   const at = (e) => {
     const r = cvs.current.getBoundingClientRect();
@@ -225,7 +234,7 @@ function niceStep(span, target) {
   return step * mag;
 }
 
-function draw(x, W, H, bars, view, d, feed, hover, showVolume, grid, sc, marks, pending) {
+export function draw(x, W, H, bars, view, d, feed, hover, showVolume, grid, sc, marks, pending, liqM) {
   const right = W - AXIS;
   const vis = bars.slice(view.start, view.start + view.n);
   const barW = view.barW || 58;
@@ -275,6 +284,45 @@ function draw(x, W, H, bars, view, d, feed, hover, showVolume, grid, sc, marks, 
     }
   });
 
+  // liquidity zones, under the candles so a wick never hides behind a band. The band starts
+  // at the confirmed pivot and runs to the right edge, exactly as Pine's extend.right box
+  // does; its half-height is ATR at the pivot times the thickness setting.
+  if (liqM && liqM.zones && liqM.zones.length) {
+    liqM.zones.forEach((z) => {
+      const idx = z.i - view.start;
+      if (idx >= vis.length) return;
+      const i0 = Math.max(0, idx);
+      const x0 = 4 + i0 * barW;
+      // a band thinner than a few pixels disappears on a phone: give every zone a
+      // readable height, the way the footprint gives every row a minimum
+      const half = Math.max(4, Math.abs(yOf(z.price + z.thickness) - yOf(z.price)));
+      const yA = yOf(z.price) - half;
+      const yB = yOf(z.price) + half;
+      if (yB < top || yA > bottom) return;
+      const yT = Math.max(top, yA), yH = Math.min(bottom, yB) - yT;
+      if (yH <= 0) return;
+      x.fillStyle = 'rgba(35,90,180,0.22)';
+      x.fillRect(x0, yT, Math.max(2, right - x0), yH);
+      x.strokeStyle = 'rgba(96,146,226,0.55)';
+      x.lineWidth = 1;
+      x.beginPath();
+      x.moveTo(x0 + 0.5, Math.round(yT) + 0.5); x.lineTo(right, Math.round(yT) + 0.5);
+      x.moveTo(x0 + 0.5, Math.round(yT + yH) - 0.5); x.lineTo(right, Math.round(yT + yH) - 0.5);
+      x.stroke();
+      // the number the zone was drawn from: that candle's counted quotes, and its buy share
+      const label = fmtVol(z.vol) + ' | ' + Math.round(z.buyPct) + '%';
+      x.font = '600 8px ' + MONO;
+      x.textAlign = 'left';
+      const tw = x.measureText(label).width;
+      if (right - x0 > tw + 10) {
+        x.fillStyle = 'rgba(13,18,26,0.72)';
+        x.fillRect(x0 + 3, yT + 2, tw + 5, 10);
+        x.fillStyle = z.kind === 'high' ? 'rgba(214,226,244,0.92)' : 'rgba(214,226,244,0.92)';
+        x.fillText(label, x0 + 5, yT + 9);
+      }
+    });
+  }
+
   // candles
   const cw = Math.max(1, barW * 0.68);
   vis.forEach((b, i) => {
@@ -293,6 +341,72 @@ function draw(x, W, H, bars, view, d, feed, hover, showVolume, grid, sc, marks, 
     if (hh < 3) { x.fillRect(Math.round(cx - cw / 2), Math.round(yT), Math.round(cw), 2); }
     else x.strokeRect(Math.round(cx - cw / 2) + 0.5, Math.round(yT) + 0.5, Math.round(cw) - 1, Math.round(hh) - 1);
   });
+
+  // volume bubbles at the pivots: the same counted quotes as the band label, sized against
+  // the 20-bar mean so a heavy swing reads at a glance
+  if (liqM && liqM.bubbles && liqM.bubbles.length) {
+    liqM.bubbles.forEach((b) => {
+      const idx = b.i - view.start;
+      if (idx < 0 || idx >= vis.length) return;
+      const cx = 4 + idx * barW + barW / 2;
+      const cy = yOf(b.price);
+      if (cy < top - 2 || cy > bottom + 2) return;
+      const r = b.size === 'large' ? 13 : b.size === 'normal' ? 10 : 7;
+      x.beginPath();
+      x.arc(cx, cy, r, 0, Math.PI * 2);
+      x.fillStyle = b.bull ? 'rgba(32,201,151,0.26)' : 'rgba(240,100,112,0.26)';
+      x.fill();
+      x.strokeStyle = b.bull ? 'rgba(44,230,165,0.85)' : 'rgba(255,101,117,0.85)';
+      x.lineWidth = 1;
+      x.stroke();
+      if (r >= 9) {
+        x.fillStyle = '#EDF2F8';
+        x.font = '700 7.5px ' + MONO;
+        x.textAlign = 'center';
+        x.textBaseline = 'middle';
+        x.fillText(fmtVol(b.vol), cx, cy + 0.5);
+        x.textBaseline = 'alphabetic';
+        x.textAlign = 'left';
+      }
+    });
+  }
+
+  // ORDER FLOW / FOOTPRINT table, the indicator's own panel, top right of the plot
+  if (liqM && liqM.pressure && liqM.panel !== false) {
+    const p = liqM.pressure;
+    const pw = 132, ph = 46;
+    const px = Math.max(4, right - pw - 8);
+    const py = top + 4;
+    x.fillStyle = 'rgba(9,13,19,0.82)';
+    x.fillRect(px, py, pw, ph);
+    x.strokeStyle = 'rgba(38,50,68,0.95)';
+    x.lineWidth = 1;
+    x.strokeRect(px + 0.5, py + 0.5, pw - 1, ph - 1);
+    x.fillStyle = 'rgba(30,36,46,0.96)';
+    x.fillRect(px + 1, py + 1, pw - 2, 15);
+    x.font = '700 8px ' + MONO;
+    x.textAlign = 'left';
+    x.textBaseline = 'middle';
+    x.fillStyle = '#EDF2F8';
+    x.fillText('ORDER FLOW', px + 6, py + 8.5);
+    x.fillStyle = '#F5C451';
+    x.fillText('FOOTPRINT', px + 70, py + 8.5);
+    const row = (ry, label, colour, pct) => {
+      x.fillStyle = colour;
+      x.fillRect(px + 1, ry, 3, 14);
+      x.fillStyle = '#A0AEC0';
+      x.font = '700 8px ' + MONO;
+      x.fillText(label, px + 8, ry + 7.5);
+      x.fillStyle = colour;
+      x.font = '700 9px ' + MONO;
+      x.textAlign = 'right';
+      x.fillText(pct.toFixed(0) + '%', px + pw - 6, ry + 7.5);
+      x.textAlign = 'left';
+    };
+    row(py + 17, 'BUY', '#2CE6A5', p.buyPct);
+    row(py + 31, 'SELL', '#FF6575', p.sellPct);
+    x.textBaseline = 'alphabetic';
+  }
 
   // volume histogram
   if (showVolume) {

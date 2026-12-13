@@ -236,6 +236,17 @@ function App() {
 
   const split = clamp(prefs.split ?? 0.42, 0.18, 0.78);
 
+  // the candle chart's overlay, straight from the saved preferences
+  const liquidityOpts = useMemo(() => ({
+    liq: prefs.liq !== false,
+    liqLen: prefs.liqLen,
+    liqAtr: prefs.liqAtr,
+    liqZones: prefs.liqZones,
+    liqBubbles: prefs.liqBubbles !== false,
+    liqPanel: prefs.liqPanel !== false,
+    liqBubble: prefs.liqBubble,
+  }), [prefs.liq, prefs.liqLen, prefs.liqAtr, prefs.liqZones, prefs.liqBubbles, prefs.liqPanel, prefs.liqBubble]);
+
   const onSplit = (e) => {
     e.preventDefault();
     const y0 = e.clientY;
@@ -386,6 +397,10 @@ function App() {
             aria-label="Order-flow marks">marks</button>
           <button className={'icobtn' + (prefs.volume ? ' on' : '')} onClick={() => setPrefs({ volume: !prefs.volume })}
             title="Volume histogram on the price chart" aria-label="Volume histogram">vol</button>
+          <button className={'icobtn' + (prefs.liq !== false ? ' on' : '')}
+            onClick={() => setPrefs({ liq: prefs.liq === false })}
+            title="Liquidity zones: confirmed pivots, their ATR band and the volume bubble at each one, plus the order-flow pressure panel"
+            aria-label="Liquidity zones">liq</button>
           <button className={'icobtn' + (prefs.sidebar ? ' on' : '')} onClick={() => setPrefs({ sidebar: !prefs.sidebar })}
             title={prefs.sidebar ? 'Hide the analytics column' : 'Show the analytics column'} aria-label="Analytics column">
             <Icon name="layers" />
@@ -445,6 +460,14 @@ function App() {
                   </button>
                 </span>
               </div>
+              {prefs.liq !== false ? (
+                <div className="p-ind" aria-label="Liquidity indicator legend">
+                  <span className="k">Institutional liquidity footprint</span>
+                  <span className="z"><i />zone = pivot ± ATR×{Number(prefs.liqAtr ?? 0.12).toFixed(2)} · pivots {prefs.liqLen ?? 5}</span>
+                  {prefs.liqBubbles !== false ? <span className="b"><i />bubble = quotes vs 20-bar mean</span> : null}
+                  {prefs.liqPanel !== false ? <span className="p">pressure = counted quotes · tick rule</span> : null}
+                </div>
+              ) : null}
               {tool ? (
                 <div className="toolhint">
                   <i>{activeTool && activeTool[2]}</i>
@@ -456,6 +479,7 @@ function App() {
               <Price bars={bars} view={view} decimals={d} feed={f} hover={hover}
                 onHover={setHover} onPan={onPan} onZoom={onZoom} showVolume={prefs.volume}
                 grid={prefs.grid} scheme={prefs.candles}
+                liq={liquidityOpts}
                 drawings={marks.list} tool={tool}
                 onCreate={(dr) => { marks.add(dr); setTool(''); }}
                 onErase={(id) => marks.remove(id)} />

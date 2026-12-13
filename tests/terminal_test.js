@@ -449,6 +449,11 @@ setTimeout(() => {
                     ok('the chart options include the grid and the candle scheme',
                       /Price grid/.test(sheet) && /Candle colours/.test(sheet)
                       && /POC \/ value area lines/.test(sheet));
+                    ok('the settings sheet carries the candle indicator, with its own switches',
+                      /Candle indicator/.test(sheet) && /Liquidity footprints/.test(sheet)
+                      && /Pivot length/.test(sheet) && /Pressure panel/.test(sheet));
+                    ok('and says a pivot only paints once it has bars to its right',
+                      /bars exist to its right/.test(sheet), sheet.slice(-260));
 
                   ok('the mobile bottom navigation exists',
                     !!bn && ['Price', 'Footprint', 'Delta', 'Profile', 'Menu']
