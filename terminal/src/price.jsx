@@ -25,7 +25,8 @@ export const SCHEMES = {
 };
 
 export default function Price({ bars, view, decimals = 2, feed, hover, onHover, onPan, onZoom,
-  showVolume, grid = true, scheme = 'mint', drawings = [], tool = '', onCreate, onErase, liq }) {
+  showVolume, grid = true, scheme = 'mint', drawings = [], tool = '', onCreate, onErase, liq,
+  market }) {
   const box = useRef(null);
   const cvs = useRef(null);
   const [size, setSize] = useState({ w: 900, h: 240 });
@@ -190,12 +191,33 @@ export default function Price({ bars, view, decimals = 2, feed, hover, onHover, 
   };
 
   if (!bars || !bars.length) {
+    // an empty chart has to say why it is empty: a closed market, a broker that is not
+    // sending, or a tape that has only just started. "No candles yet" alone is a shrug.
+    const mk = market || {};
+    const shut = mk.open === false;
+    const when = mk.opens_at ? new Date(mk.opens_at * 1000) : null;
+    const at = when && !isNaN(when)
+      ? when.toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }) + ' UTC'
+      : '';
+    const off = feed && (feed.status === 'closed' || feed.connected === false);
+    const head = shut ? 'The market is closed' : off ? 'The feed is not sending' : 'No candles yet';
+    const why = shut
+      ? (mk.detail || 'The venue is between sessions.') + (at ? ' Reopens ' + at + '.' : '')
+      : off
+        ? 'The broker quote socket is not delivering, so there is nothing to plot. The chart '
+          + 'stays empty rather than drawing a price it did not receive.'
+        : 'The price chart draws itself from the same counted quotes as the footprint — '
+          + 'there is nothing to plot until the first one arrives.';
     return (
       <div ref={box} className="chartwrap" style={{ display: 'grid', placeItems: 'center' }}>
-        <div className="empty" style={{ padding: 12 }}>
-          <div className="h">No candles yet</div>
-          <div className="b">The price chart draws itself from the same counted quotes as the
-            footprint — there is nothing to plot until the feed delivers one.</div>
+        <div className="empty" style={{ padding: 12, maxWidth: 420 }}>
+          <div className="h">{head}</div>
+          <div className="b">{why}</div>
+          {shut && at ? (
+            <div className="b m" style={{ marginTop: 6, color: 'var(--muted-2)' }}>
+              Nothing to count until then: no session, no quotes, no candles.
+            </div>
+          ) : null}
         </div>
       </div>
     );

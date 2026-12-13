@@ -6152,13 +6152,21 @@ def _tape_payload(tf, step, bars, ratio, stack, minutes, sym="auto") -> dict:
     }
     try:
         mk = TP.market_state(now)
-        # the 24/7 contract trades through the break, and any live quote outranks a calendar
+        # the 24/7 contract trades through the break, and any live quote outranks a calendar.
+        # But a claim of "open" has to be backed by quotes: an empty tape is not a session,
+        # and telling the page "247 trades around the clock" while nothing is printing made
+        # an empty chart look like a bug instead of a closed venue.
         age = snap["feed"].get("age")
-        if age is not None and age < 120:
+        live = age is not None and age < 120
+        if live:
             mk = {"open": True, "reason": "quotes", "opens_at": None, "detail": ""}
-        elif sym != OF.active_symbol():
+        elif sym != OF.active_symbol() and snap["feed"].get("connected"):
             mk = {"open": True, "reason": "247", "opens_at": None,
                   "detail": sym + " trades around the clock."}
+        else:
+            mk = dict(mk, open=False)
+            if not mk.get("detail"):
+                mk["detail"] = "The venue is not printing quotes."
         snap["market"] = mk
     except Exception:
         snap["market"] = {"open": True, "reason": "unknown", "opens_at": None, "detail": ""}

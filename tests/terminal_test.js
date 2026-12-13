@@ -103,6 +103,20 @@ function boot(payload, opts) {
   Object.defineProperty(window.HTMLElement.prototype, 'clientHeight', { get() { return 420; } });
   window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {} });
 
+  const OPEN_AT = Math.floor(Date.UTC(2026, 8, 27, 22, 5) / 1000);
+  const wire = (opts && opts.closed)
+    ? Object.assign({}, payload, {
+      bars: [], cvd: [], points: 0,
+      imbalance: { ratio: 3, stacked: 3, bars: [] },
+      absorption: [], exhaustion: [], aggressive: [], divergence: [], profile: {},
+      feed: Object.assign({}, payload.feed, { status: 'closed', connected: false, price: null,
+        bid: null, ask: null, age: null, stale: true }),
+      market: { open: false, reason: 'weekend', opens_at: OPEN_AT,
+        detail: 'Gold opens Sunday 22:05 UTC.' },
+      archive: { ticks: 0, first_ts: null, last_ts: null, persistent: false, durable: false, kept_days: 4 },
+    })
+    : payload;
+
   window.__ws = null;
   window.WebSocket = class {
     constructor(url) {
@@ -110,7 +124,7 @@ function boot(payload, opts) {
       this.url = url;
       setTimeout(() => {
         if (this.onopen) this.onopen();
-        if (this.onmessage) this.onmessage({ data: JSON.stringify(payload) });
+        if (this.onmessage) this.onmessage({ data: JSON.stringify(wire) });
       }, 5);
     }
     close() { if (this.onclose) this.onclose(); }
@@ -524,6 +538,19 @@ setTimeout(() => {
                                     /A BUY stop sits below the entry/.test(t8), t8.slice(-160));
                                   ok('the signal form did not post anything it knew was wrong',
                                     (w8.__posts || []).length === 0);
+                                  const wm = boot(frame, { closed: true });
+                                  setTimeout(() => {
+                                    const pane = (wm.document.querySelector('.pricepanel') || {}).textContent || '';
+                                    ok('an empty chart says the venue is closed, not just "no candles"',
+                                      /market is closed/i.test(pane), pane.slice(0, 120));
+                                    ok('and it says when the session reopens', /22:05/.test(pane)
+                                      && /UTC/.test(pane), pane.slice(0, 200));
+                                    ok('and warns there is nothing to count until then',
+                                      /no session, no quotes, no candles/i.test(pane), pane.slice(0, 200));
+                                    ok('nothing is plotted when nothing was received',
+                                      !wm.document.querySelector('.pricepanel canvas')
+                                      || (wm.document.querySelector('.pricepanel canvas').__rec || []).length === 0);
+                                  }, 220);
                                   const wc = boot(frame, { owner: true, chatreply: (b) => (b.text.indexOf('buy') === 0
                                     ? { ok: true, intent: 'draft', tone: 'ok', can_publish: true, chips: [],
                                       reply: 'BUY XAUUSD · entry 3,571.00 · stop 3,568.00',

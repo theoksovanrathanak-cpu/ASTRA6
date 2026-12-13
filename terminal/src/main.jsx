@@ -486,7 +486,7 @@ function App() {
                 </div>
               <Price bars={bars} view={view} decimals={d} feed={f} hover={hover}
                 onHover={setHover} onPan={onPan} onZoom={onZoom} showVolume={prefs.volume}
-                grid={prefs.grid} scheme={prefs.candles}
+                grid={prefs.grid} scheme={prefs.candles} market={data?.market}
                 liq={liquidityOpts}
                 drawings={marks.list} tool={tool}
                 onCreate={(dr) => { marks.add(dr); setTool(''); }}

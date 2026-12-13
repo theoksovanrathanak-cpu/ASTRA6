@@ -632,6 +632,14 @@ check("the tape never claims contracts it does not have", tp["unit"] == "quotes"
 check("the tape says how it was classified", "bid/ask" in tp["method"], tp["method"])
 VOL._TAPE.clear()
 
+print("an empty tape is not an open session")
+_M = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "main.py")).read()
+check("a 24/7 claim needs the feed connected, not merely a different symbol",
+      'elif sym != OF.active_symbol() and snap["feed"].get("connected")' in _M)
+check("with no fresh quote the payload reports the venue closed",
+      'mk = dict(mk, open=False)' in _M)
+check("and a live quote still outranks the calendar", 'age < 120' in _M)
+
 print()
 print("%d passed, %d failed" % (len(PASS), len(FAIL)))
 if FAIL:
