@@ -785,6 +785,98 @@ def _ws_loop():
             time.sleep(RECONNECT_S)
 
 
+# ------------------------------------------------------------------ candle history
+# The Trader API's signed REST candle route. `from` is required and pairs with exactly
+# one of `to` or `count`; both are sent so a server that honours either is satisfied.
+EXN_TF = {
+    "S1": "S1", "S5": "S5", "S15": "S15",
+    "M1": "M1", "M3": "M3", "M5": "M5", "M10": "M10", "M15": "M15", "M30": "M30",
+    "H1": "H1", "H2": "H2", "H4": "H4", "D1": "D1", "W1": "W1", "MN": "MN",
+}
+TF_SECONDS = {"S1": 1, "S5": 5, "S15": 15, "M1": 60, "M3": 180, "M5": 300, "M10": 600,
+              "M15": 900, "M30": 1800, "H1": 3600, "H2": 7200, "H4": 14400,
+              "D1": 86400, "W1": 604800, "MN": 2592000}
+
+
+def _iso(ts: float) -> str:
+    import datetime
+    return datetime.datetime.fromtimestamp(int(ts), datetime.timezone.utc)\
+        .strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _side(c, price_type):
+    """Exness answers flat OHLC for one side and {bid:{ohcl}} / {ask:{ohcl}} for both."""
+    if isinstance(c.get("bid"), dict) or isinstance(c.get("ask"), dict):
+        side = c.get("bid") if price_type != "ask" else c.get("ask")
+        side = side or c.get("bid") or c.get("ask") or {}
+    else:
+        side = c
+    try:
+        return {"open": float(side["open"]), "high": float(side["high"]),
+                "low": float(side["low"]), "close": float(side["close"])}
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def candles(sym: str = "", timeframe: str = "M1", count: int = 200,
+            price_type: str = "bid", get=None) -> dict:
+    """Real candles from the account's own Exness market data, signed like every other call.
+
+    Returns {"ok": bool, "rows": [...], "source": str, "error": str}. The rows are in the
+    shape main.py already folds into the chart's timeframe: epoch seconds plus OHLC and
+    volume, exactly as the venue sent them - nothing is smoothed, filled or resampled here.
+    """
+    out = {"ok": False, "rows": [], "source": "", "error": ""}
+    tf = EXN_TF.get(str(timeframe or "").upper())
+    if not tf:
+        out["error"] = "unsupported timeframe %s" % timeframe
+        return out
+    if not configured():
+        out["error"] = "Exness API is not configured"
+        return out
+    count = max(1, min(int(count or 1), 5000))
+    try:
+        import urllib.parse
+        instrument = resolve_symbol() if _norm(sym) in ("", _norm(resolve_symbol())) else str(sym)
+        span = count * TF_SECONDS[tf]
+        frm = time.time() - span - TF_SECONDS[tf] * 2
+        query = urllib.parse.urlencode({
+            "instrument": instrument, "timeframe": tf,
+            "from": _iso(frm), "count": str(count), "price_type": price_type,
+        })
+        path = "/v1/market-data/accounts/%s/candles?%s" % (_env("EXN_ACCOUNT_ID"), query)
+        fetch = get or _get_json
+        data = fetch(access_point(), path)
+        rows = []
+        for c in (data or {}).get("candles") or data or []:
+            if not isinstance(c, dict):
+                continue
+            px = _side(c, price_type)
+            t = c.get("time") or c.get("timestamp")
+            if px is None or t is None:
+                continue
+            try:
+                if isinstance(t, (int, float)):
+                    ts = float(t) / (1000.0 if t > 1e11 else 1.0)
+                else:
+                    import datetime
+                    ts = datetime.datetime.fromisoformat(str(t).replace("Z", "+00:00")).timestamp()
+            except Exception:
+                continue
+            px["time"] = int(ts)
+            px["volume"] = float(c.get("volume") or 0)
+            px["complete"] = True
+            rows.append(px)
+        rows.sort(key=lambda r: r["time"])
+        out.update(ok=bool(rows), rows=rows,
+                   source="Exness %s %s (signed REST, %s)" % (instrument, tf, price_type))
+        if not rows:
+            out["error"] = "Exness returned no candles"
+    except Exception as e:                      # auth, network, schema - all reported
+        out["error"] = str(e)[:160]
+    return out
+
+
 def probe(symbols, seconds: int = 5) -> dict:
     """Owner-only: ask the exchange, per instrument, whether it is printing anything.
 

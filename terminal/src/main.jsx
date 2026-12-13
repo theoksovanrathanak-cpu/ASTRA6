@@ -495,7 +495,7 @@ function App() {
                 </div>
               <Price bars={bars} view={view} decimals={d} feed={f} hover={hover}
                 onHover={setHover} onPan={onPan} onZoom={onZoom} showVolume={prefs.volume}
-                grid={prefs.grid} scheme={prefs.candles} market={data?.market}
+                grid={prefs.grid} scheme={prefs.candles} market={data?.market} history={data?.history}
                 liq={liquidityOpts}
                 drawings={marks.list} tool={tool}
                 onCreate={(dr) => { marks.add(dr); setTool(''); }}
@@ -586,7 +586,8 @@ function App() {
         {data?.history?.bars ? (
           <>
             <span className="vsep" />
-            <span title="Venue OHLC older than the counted tape: real prices, no quote counts">
+            <span title={(data.history.source ? data.history.source + ' — ' : '')
+              + 'Venue OHLC older than the counted tape: real prices, no quote counts'}>
               +{data.history.bars} venue candles (no quote counts)
             </span>
           </>

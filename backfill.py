@@ -22,12 +22,16 @@ Two rules the code keeps:
 import time
 
 # terminal timeframe -> (venue granularity, how many of those make one terminal bar)
+# terminal timeframe -> (Exness timeframe name, how many of those make one terminal bar).
+# These are the Trader API's own enum values; a frame the venue does not publish is folded
+# from the next finer one instead of being approximated.
 GRAN = {
+    15: ("S15", 1), 30: ("S15", 2),
     60: ("M1", 1), 120: ("M1", 2), 180: ("M1", 3),
     300: ("M5", 1), 600: ("M5", 2),
     900: ("M15", 1), 1800: ("M15", 2),
     3600: ("H1", 1), 7200: ("H1", 2), 14400: ("H4", 1),
-    86400: ("D", 1),
+    86400: ("D1", 1),
 }
 
 CACHE = {}

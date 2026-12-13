@@ -53,12 +53,14 @@ def fetch_of(rs, source="test venue", tag="venue"):
 
 
 print("timeframes the venue can actually serve")
-check("a 1m chart is built from venue minutes", B.supported(60))
+check("a 1m chart is built from venue minutes", B.supported(60) and B.GRAN[60] == ("M1", 1))
 check("a 4h chart is built from venue 4h bars", B.supported(14400))
 check("a daily chart is served", B.supported(86400))
-check("15s and 30s have no venue granularity and say so",
-      not B.supported(15) and not B.supported(30)
-      and "granularity" in B.history("XAUUSD", 15, 50, fetch_of(rows(10)))["reason"])
+check("15s and 30s are served from the venue's 15-second bars",
+      B.supported(15) and B.supported(30)
+      and B.GRAN[15] == ("S15", 1) and B.GRAN[30] == ("S15", 2))
+check("a timeframe the venue does not publish says so instead of guessing",
+      "granularity" in B.history("XAUUSD", 45, 50, fetch_of(rows(10)))["reason"])
 
 print("folding venue candles into the chart's timeframe")
 got = B.history("XAUUSD", 300, 30, fetch_of(rows(120, 60)), now=T0 + 7200)

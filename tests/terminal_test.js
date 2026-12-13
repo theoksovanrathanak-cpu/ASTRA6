@@ -105,7 +105,8 @@ function boot(payload, opts) {
 
   const OPEN_AT = Math.floor(Date.UTC(2026, 8, 27, 22, 5) / 1000);
   const shutWire = Object.assign({}, payload, {
-    bars: [], cvd: [], points: 0, history: { bars: 0 },
+    bars: [], cvd: [], points: 0,
+    history: { bars: 0, kind: 'venue_candles', note: 'venue fetch failed: Exness API is not configured' },
     imbalance: { ratio: 3, stacked: 3, bars: [] },
     absorption: [], exhaustion: [], aggressive: [], divergence: [], profile: {},
     feed: Object.assign({}, payload.feed, { status: 'closed', connected: false, price: null,
@@ -584,6 +585,9 @@ setTimeout(() => {
                                       /market is closed/i.test(pane), pane.slice(0, 120));
                                     ok('and it says when the session reopens', /22:05/.test(pane)
                                       && /UTC/.test(pane), pane.slice(0, 200));
+                                    ok('and says why there is no venue history either',
+                                      /Venue history: venue fetch failed: Exness API is not configured/.test(pane),
+                                      pane.slice(0, 240));
                                     ok('and warns there is nothing to count until then',
                                       /no session, no quotes, no candles/i.test(pane), pane.slice(0, 200));
                                     ok('nothing is plotted when nothing was received',

@@ -26,7 +26,7 @@ export const SCHEMES = {
 
 export default function Price({ bars, view, decimals = 2, feed, hover, onHover, onPan, onZoom,
   showVolume, grid = true, scheme = 'mint', drawings = [], tool = '', onCreate, onErase, liq,
-  market }) {
+  market, history }) {
   const box = useRef(null);
   const cvs = useRef(null);
   const [size, setSize] = useState({ w: 900, h: 240 });
@@ -216,6 +216,11 @@ export default function Price({ bars, view, decimals = 2, feed, hover, onHover, 
           {shut && at ? (
             <div className="b m" style={{ marginTop: 6, color: 'var(--muted-2)' }}>
               Nothing to count until then: no session, no quotes, no candles.
+            </div>
+          ) : null}
+          {history && !history.bars && history.note ? (
+            <div className="b m" style={{ marginTop: 6, color: 'var(--muted-2)' }}>
+              Venue history: {history.note}.
             </div>
           ) : null}
         </div>

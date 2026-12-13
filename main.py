@@ -6088,20 +6088,15 @@ def _tape_args(tf, step, bars, ratio, stack, minutes):
 
 
 def _venue_candles(sym, gran, count):
-    """Candles from the site's own history chain, with the source it came from."""
-    s = str(sym or "").upper()
-    if s.startswith("BTC"):
-        bt, _px = fetch_btc_candles(gran, count)
-        return (bt or []), "xaus.com / Coinbase BTC OHLCV"
-    res = fetch_candles(gran, count)
-    if not res:
-        return [], ""
-    rows = res[0] if isinstance(res, tuple) else res
-    try:
-        src = last_candle_source(gran)
-    except Exception:
-        src = "venue OHLCV"
-    return (rows or []), src
+    """Candles from the account's own Exness market data, on the same signed REST the
+    ticks socket uses. No third-party chart feed is consulted for the terminal's chart:
+    if Exness cannot answer, the chart says it has no history rather than borrowing
+    another venue's bars, which would sit at a different price from the live quote."""
+    import orderflow as OF
+    got = OF.candles(sym, gran, count)
+    if not got.get("ok"):
+        raise RuntimeError(got.get("error") or "Exness returned no candles")
+    return list(got.get("rows") or []), str(got.get("source") or "Exness market data")
 
 
 def _with_history(live, sym, tf, want, now, feed):
@@ -6110,17 +6105,18 @@ def _with_history(live, sym, tf, want, now, feed):
     try:
         int(tf)
     except (TypeError, ValueError):
-        return live, 0
-    if int(tf) not in (60, 120, 180, 300, 600, 900, 1800, 3600, 7200, 14400, 86400):
-        return live, 0                      # sub-minute frames have no venue history
+        return live, {"merged": 0, "reason": "no timeframe to ask for"}
+    import backfill as BF
+    if not BF.supported(tf):
+        return live, {"merged": 0, "reason": "no venue candles for this timeframe"}
     need = max(0, int(want) - len(live))
     if need < 2:
-        return live, 0
-    import backfill as BF
+        return live, {"merged": 0, "reason": "the counted tape already covers the window"}
     first = live[0]["t0"] if live else None
     got = BF.history(sym, tf, need, _venue_candles, before=first, now=now)
     bars, n = BF.merge(live, got.get("bars") or [])
-    return bars, n
+    got["merged"] = n
+    return bars, got
 
 
 def _tape_payload(tf, step, bars, ratio, stack, minutes, sym="auto") -> dict:
@@ -6159,19 +6155,18 @@ def _tape_payload(tf, step, bars, ratio, stack, minutes, sym="auto") -> dict:
     # are marked `hist`: they have no quote counts and no bid/ask split, so the footprint
     # shows them as columns it cannot price, and nothing calls them order flow.
     try:
-        snap["bars"], _hist_n = _with_history(snap.get("bars") or [], sym, tf, bars, now,
-                                              snap.get("feed") or {})
-        if _hist_n:
-            snap["history"] = {
-                "bars": _hist_n,
-                "kind": "venue_candles",
-                "note": "venue OHLC to the left of the counted tape - no quote counts",
-            }
-        else:
-            snap["history"] = {"bars": 0, "kind": "venue_candles", "note": ""}
+        snap["bars"], _hist = _with_history(snap.get("bars") or [], sym, tf, bars, now,
+                                            snap.get("feed") or {})
+        snap["history"] = {
+            "bars": int(_hist.get("merged") or 0),
+            "kind": "venue_candles",
+            "source": _hist.get("source"),
+            "note": ("venue OHLC to the left of the counted tape - no quote counts"
+                     if _hist.get("merged") else (_hist.get("reason") or "")),
+        }
     except Exception as _h:
         print("history:", str(_h)[:100])
-        snap["history"] = {"bars": 0, "kind": "venue_candles", "note": ""}
+        snap["history"] = {"bars": 0, "kind": "venue_candles", "note": str(_h)[:80]}
     st = OF.snapshot(sym)
     arc = OF.archive_status()
     px, age = OF.feed_for(sym)
